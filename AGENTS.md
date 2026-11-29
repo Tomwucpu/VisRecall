@@ -118,13 +118,13 @@ src-tauri → app-core → { shell → capture, pipeline → search → library,
 | Crate | 职责 | 关键入口 |
 | --- | --- | --- |
 | `crates/domain` | 纯类型、`AppError`、Provider/VectorIndex trait、几何与量化计算；零 IO 零 Tauri | `lib.rs`、`providers.rs`、`item.rs`、`insight.rs`、`search.rs`、`error.rs` |
-| `crates/library` | 配置/路径、SQLite 迁移、FTS5/int8 向量/insights/标签/云端门控/引用源/清理 | `db.rs`、`migrations/`、`config.rs`、`paths.rs`、`ai_policy.rs`、`items.rs`、`fts.rs`、`vectors.rs`、`import_sources.rs`、`import_tasks.rs`、`snippets.rs` |
+| `crates/library` | 配置/路径、SQLite 迁移、FTS5/int8 向量/insights/标签/云端门控/引用源/清理 | `db.rs`、`migrations/`、`config.rs`、`paths.rs`、`ai_policy.rs`、`items.rs`、`fts.rs`、`vectors.rs`、`imports/`、`snippets.rs` |
 | `crates/capture` | 显示器与窗口枚举、Per-Monitor V2 DPI、GDI 抓帧与裁剪（Win32） | `lib.rs`、`grab_gdi.rs`、`window.rs`、`display.rs` |
 | `crates/shell` | 全局热键、MonoDrop 悬浮球、D3D11/D2D 覆盖层、剪贴板、OLE 拖放 | `hotkey.rs`、`ball/`、`overlay/`、`clipboard.rs`、`drop_target.rs`、`html_snippet.rs` |
 | `crates/ai` | `ort` 动态加载、PP-OCRv4 + Windows OCR 链、BGE 嵌入、四协议云端模型、凭据、模型清单 | `runtime.rs`、`ocr/`、`embedder.rs`、`vlm/`、`keyring.rs`、`models.rs` |
 | `crates/search` | 非对称分词、查询解析、FTS 构造、三路召回、RRF 融合、命中解释；**不依赖 `ai`** | `parser.rs`、`filters.rs`、`fts_query.rs`、`execute.rs`、`rank.rs`、`tokenizer.rs` |
 | `crates/pipeline` | `jobs` 驱动的两阶段索引与向量蓝绿重建；**不依赖 `app-core` 与 `ai`** | `worker.rs`、`handlers/{ocr,index,vlm,rebuild}.rs`、`lifecycle.rs`、`testing.rs` |
-| `crates/app-core` | 核心编排：捕获、导入、检索、详情、WebP 缩略图、存储迁移、事件总线、管线宿主 | `app.rs`、`capture_flow.rs`、`import_flow.rs`、`directory_import.rs`、`search_flow.rs`、`pipeline_host.rs`、`thumbnail.rs`、`events.rs`、`detail.rs` |
+| `crates/app-core` | 核心编排：捕获、导入、检索、详情、WebP 缩略图、存储迁移、事件总线、管线宿主 | `app.rs`、`app/items.rs`、`capture_flow.rs`、`import_flow.rs`、`directory_import.rs`、`search_flow.rs`、`pipeline_host.rs`、`thumbnail.rs`、`events.rs`、`detail.rs` |
 | `crates/eval` | 独立检索评测 CLI（`visrecall-eval`） | `src/main.rs`、`src/lib.rs` |
 | `src-tauri` | 启动与安装器选库交接、托盘、主窗口生命周期、59 个 IPC 命令、资源协议 | `main.rs`、`installer_selection.rs`、`ipc.rs`、`import_ipc.rs`、`protocol.rs`、`tray.rs`、`window_lifecycle.rs` |
 
@@ -178,8 +178,8 @@ SearchBar → useSearch.ts（250ms 防抖 + 请求序号防乱序）
 | --- | --- |
 | 列表卡片 / 网格 / 多选 / 重命名 | `features/library/{ItemGrid,ItemCard,SelectionBar,RenameItemDialog}.tsx`、`features/library/{useItems,useSelection}.ts`、`lib/{itemDto,itemCache}.ts` |
 | 搜索语法 / 排序 / 筛选 / 命中解释 | `crates/search/{parser,filters,rank,execute,tokenizer}.rs`、`features/search/*`、`lib/filters.ts` |
-| 详情面板 / 四类显式编辑 / 原图浮层 | `features/detail/{DetailPanel,ImageOverlay}.tsx`、`crates/app-core/detail.rs`、`ipc.rs::get_item_ext`、`library/{insights,snippets}.rs` |
-| 导入流程 / 外部引用目录 / 进度 | `features/import/*`、`features/settings/ImportSourcesPane.tsx`、`src-tauri/import_ipc.rs`、`app-core/{import_flow,import_service,directory_import}.rs`、`library/{assets,import_sources,import_tasks}.rs` |
+| 详情 / 编辑 / 标签 / 删除 / 原图浮层 | `features/detail/{DetailPanel,ImageOverlay}.tsx`、`app-core/src/app/items.rs`、`app-core/src/detail.rs`、`ipc.rs::get_item_ext`、`library/{insights,snippets}.rs` |
+| 导入流程 / 外部引用目录 / 进度 | `features/import/*`、`features/settings/ImportSourcesPane.tsx`、`src-tauri/import_ipc.rs`、`app-core/{import_flow,import_service,directory_import}.rs`、`library/src/assets.rs`、`library/src/imports/{import_sources,import_tasks}.rs` |
 | 设置项（启动 / 捕获 / 引用源 / 存储 / 模型） | `features/settings/*`、`app-core/app.rs`、`library/{config,settings_kv,ai_policy,storage,relocate}.rs` |
 | 捕获 / 热键 / 悬浮球 / 覆盖层 / 剪贴板 | `crates/shell/*`、`crates/capture/*`、`app-core/capture_flow.rs`（纯原生线程，不经过 WebView） |
 | WebP 缩略图 / 原图资源协议 | `app-core/thumbnail.rs`、`src-tauri/protocol.rs`（`visrecall://thumb\|original/<id>`） |

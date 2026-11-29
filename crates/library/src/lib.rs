@@ -12,8 +12,7 @@ pub mod db;
 pub mod files;
 pub mod fts;
 pub mod hooks;
-pub mod import_sources;
-pub mod import_tasks;
+mod imports;
 pub mod insights;
 pub mod items;
 pub mod jobs;
@@ -40,6 +39,8 @@ pub use fts::{fts_delete_tx, fts_upsert_tx, FtsColumns, FtsHit};
 pub use hooks::MetadataHook;
 pub use import_sources::{ExternalAsset, ImportSource, NewImportSource, SourceStatus};
 pub use import_tasks::{ImportTask, ImportTaskEntry, ImportTaskStatus, NewImportTask};
+// 保留已有的模块路径，调用方可以继续从 crate 根导入。
+pub use imports::{import_sources, import_tasks};
 pub use insights::insight_upsert_tx;
 pub use jobs::{Job, JobState};
 pub use paths::{ensure_library_root, AppPaths, LibraryMeta};
