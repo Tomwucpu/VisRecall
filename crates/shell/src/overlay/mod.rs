@@ -2011,19 +2011,18 @@ mod tests {
     }
 
     #[test]
-    fn notice_deadline_is_not_extended_by_ignored_input() {
+    fn notice_expires_at_its_deadline() {
         let start = Instant::now();
         let notice = Notice {
             text: TOO_SMALL_NOTICE,
             until: start + NOTICE_DURATION,
         };
-        // 提示期内的 `Enter` 被门控吞掉（不会重新 `show_notice`），截止时刻保持不变。
-        let before = notice.until;
-        assert!(notice_swallows(true, &InputEvent::Commit));
-        assert_eq!(notice.until, before);
-        // 到期判定只看 `until`：<1s 未到期，≥1s 到期。
+        // Enter 门控由相邻用例覆盖。这里验证到期判定的临界点。
         assert!(!notice_expired(&notice, start));
-        assert!(!notice_expired(&notice, before - Duration::from_millis(1)));
-        assert!(notice_expired(&notice, before));
+        assert!(!notice_expired(
+            &notice,
+            notice.until - Duration::from_millis(1)
+        ));
+        assert!(notice_expired(&notice, notice.until));
     }
 }

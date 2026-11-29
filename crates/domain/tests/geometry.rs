@@ -34,37 +34,25 @@ fn contains_uses_half_open_edges() {
 
 proptest! {
     #[test]
-    fn intersect_is_within_both(a in -1000i32..1000, b in -1000i32..1000, w in 0u32..500, h in 0u32..500) {
-        let r1 = PhysicalRect::new(a, b, w, h);
-        let r2 = PhysicalRect::new(a + 10, b + 10, w, h);
-        if let Some(i) = r1.intersect(&r2) {
-            prop_assert!(i.width <= r1.width && i.width <= r2.width);
-            prop_assert!(i.height <= r1.height && i.height <= r2.height);
-        }
-    }
-
-    #[test]
-    fn intersect_result_is_contained_in_both(
+    fn intersect_returns_exact_overlap_or_none(
         ax in -2000i32..2000, ay in -2000i32..2000,
         aw in 0u32..800, ah in 0u32..800,
-        bx in -2000i32..2000, by in -2000i32..2000,
+        dx in prop_oneof![3 => -120i32..120, 1 => -4000i32..4000],
+        dy in prop_oneof![3 => -120i32..120, 1 => -4000i32..4000],
         bw in 0u32..800, bh in 0u32..800,
     ) {
-        let r1 = PhysicalRect::new(ax, ay, aw, ah);
-        let r2 = PhysicalRect::new(bx, by, bw, bh);
-        let Some(i) = r1.intersect(&r2) else {
-            return Ok(());
-        };
-        prop_assert!(!i.is_empty());
-        // 半开区间：交集的左上/右下角点都落在两个矩形内。
-        let corners = [
-            PhysicalPoint { x: i.x, y: i.y },
-            PhysicalPoint { x: i.right() - 1, y: i.bottom() - 1 },
-        ];
-        for p in corners {
-            prop_assert!(r1.contains(p), "corner {:?} not in {:?}", p, r1);
-            prop_assert!(r2.contains(p), "corner {:?} not in {:?}", p, r2);
-        }
+        // 多生成局部重叠，保留远距离、零尺寸和负坐标。
+        let (bx, by) = (ax + dx, ay + dy);
+        let a = PhysicalRect::new(ax, ay, aw, ah);
+        let b = PhysicalRect::new(bx, by, bw, bh);
+        let (left, top) = (ax.max(bx), ay.max(by));
+        let width = (ax + aw as i32).min(bx + bw as i32) - left;
+        let height = (ay + ah as i32).min(by + bh as i32) - top;
+        let expected = (width > 0 && height > 0)
+            .then(|| PhysicalRect::new(left, top, width as u32, height as u32));
+
+        prop_assert_eq!(a.intersect(&b), expected);
+        prop_assert_eq!(b.intersect(&a), expected);
     }
 
     #[test]

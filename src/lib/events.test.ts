@@ -1,5 +1,5 @@
 import { QueryClient } from "@tanstack/react-query";
-import { subscribeAppEvents, subscribeItemEvents } from "./events";
+import { subscribeAppEvents } from "./events";
 import type { ItemCardData } from "../features/library/ItemCard";
 
 function card(id: string, overrides: Partial<ItemCardData> = {}): ItemCardData {
@@ -62,7 +62,8 @@ test("subscribes to every cache-affecting event", async () => {
   const cleanup = subscribeAppEvents(client);
   await flush();
 
-  expect(mocks.listen.mock.calls.map(([name]) => name)).toEqual([
+  const names = mocks.listen.mock.calls.map(([name]) => name);
+  const expected = [
     "item_created",
     "item_updated",
     "item_deleted",
@@ -82,10 +83,12 @@ test("subscribes to every cache-affecting event", async () => {
     "semantic_status",
     "import_task_progress",
     "import_task_finished",
-  ]);
+  ];
+  expect(new Set(names)).toEqual(new Set(expected));
+  expect(names).toHaveLength(expected.length);
 
   cleanup();
-  expect(mocks.unlisten).toHaveBeenCalledTimes(19);
+  expect(mocks.unlisten).toHaveBeenCalledTimes(expected.length);
 });
 
 test("import events refresh authoritative task and source queries", async () => {
@@ -140,6 +143,7 @@ test("list events invalidate lists without clearing cached pages", async () => {
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ["usage"] });
   // 清空确认词里的条数随库内容变化。
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ["purge-preview"] });
+  expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ["tags"] });
   // 重置会丢分页并让列表闪白；列表事件只能失效，不能清空。
   expect(reset).not.toHaveBeenCalled();
 
@@ -242,7 +246,7 @@ test("item_deleted removes only that card from cached pages", async () => {
   cleanup();
 });
 
-test("batch delete invalidates lists once and refreshes counts", async () => {
+test("批量删除后刷新两个列表和相关统计", async () => {
   const { client, reset, invalidate } = makeClient();
   const cleanup = subscribeAppEvents(client);
   await flush();
@@ -274,7 +278,7 @@ test("note update only invalidates that detail", async () => {
   cleanup();
 });
 
-test("content update invalidates the detail and refreshes the list only for body text", async () => {
+test("摘要或正文更新后刷新详情并保留列表缓存", async () => {
   const { client, reset, invalidate } = makeClient();
   const cleanup = subscribeAppEvents(client);
   await flush();
@@ -364,23 +368,6 @@ test("settings and library status follow backend-side changes", async () => {
   cleanup();
 });
 
-test("subscribeItemEvents keeps the phase 01 list-only behaviour", async () => {
-  const { client, reset, invalidate } = makeClient();
-  const cleanup = subscribeItemEvents(client);
-  await flush();
-
-  expect(mocks.listen).toHaveBeenCalledTimes(5);
-  emit("item_created");
-  expect(invalidate).toHaveBeenCalledWith({ queryKey: ["items"] });
-  expect(reset).not.toHaveBeenCalled();
-  // 新素材会改变用量，但不应动标签云。
-  expect(invalidate).toHaveBeenCalledWith({ queryKey: ["usage"] });
-  expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ["tags"] });
-
-  cleanup();
-  expect(mocks.unlisten).toHaveBeenCalledTimes(5);
-});
-
 test("indexing events refresh the list without resetting it", async () => {
   const { client, reset, invalidate } = makeClient();
   const cleanup = subscribeAppEvents(client);
@@ -410,22 +397,33 @@ test("indexing events refresh the list without resetting it", async () => {
   cleanup();
 });
 
-test("strict-mode remount does not leave duplicate listeners", async () => {
+test("应用事件注册尚未完成时卸载，重挂载后只处理一次事件", async () => {
   const { client, reset, invalidate } = makeClient();
+  const unlistenFirst = vi.fn();
+  let finishRegistration!: () => void;
+  const pending = new Promise<() => void>((resolve) => {
+    finishRegistration = () => resolve(unlistenFirst);
+  });
 
-  // StrictMode：挂载 → 立刻卸载 → 再挂载。
-  subscribeItemEvents(client)();
-  const cleanup = subscribeItemEvents(client);
+  mocks.listen.mockImplementation(() => pending);
+  const disposeFirst = subscribeAppEvents(client);
+  const subscriptionCount = mocks.listen.mock.calls.length;
+  disposeFirst();
+  mocks.listen.mockImplementation(async () => mocks.unlisten);
+  const cleanup = subscribeAppEvents(client);
   await flush();
 
-  // 第一次挂载的五个在途订阅在解析后立即退订；第二次的保持有效。
-  expect(mocks.unlisten).toHaveBeenCalledTimes(5);
-  expect(mocks.listen).toHaveBeenCalledTimes(10);
-
+  // 首批订阅比第二批更晚完成，仍应全部退订且不再处理事件。
+  finishRegistration();
+  await flush();
+  expect(unlistenFirst).toHaveBeenCalledTimes(subscriptionCount);
+  expect(mocks.unlisten).not.toHaveBeenCalled();
   emit("item_created");
-  expect(invalidate).toHaveBeenCalledWith({ queryKey: ["items"] });
+  expect(invalidate.mock.calls.filter(([options]) =>
+    options?.queryKey?.[0] === "items",
+  )).toHaveLength(1);
   expect(reset).not.toHaveBeenCalled();
 
   cleanup();
-  expect(mocks.unlisten).toHaveBeenCalledTimes(10);
+  expect(mocks.unlisten).toHaveBeenCalledTimes(subscriptionCount);
 });

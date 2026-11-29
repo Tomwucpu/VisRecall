@@ -5832,7 +5832,6 @@ version = "0.1.0"
 dependencies = [
  "dunce",
  "encoding_rs",
- "jieba-rs",
  "rusqlite",
  "serde",
  "serde_json",

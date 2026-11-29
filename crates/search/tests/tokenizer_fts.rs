@@ -9,7 +9,7 @@ use visrecall_search::document::{build_search_document, DocumentFields, DOC_CHAR
 use visrecall_search::fts_query::{build_match_expr, escape_phrase};
 use visrecall_search::tokenizer::{terms_for_query, tokenize_for_fts};
 
-/// `(标题, OCR/原文)`：与 T0 spike 同一批中文素材，便于对照。
+/// `(标题, OCR/原文)`：覆盖中文词组、编号和中英混排。
 const DOCS: [(&str, &str); 20] = [
     ("季度营收漏斗图", "第三季度营收漏斗图显示转化率提升"),
     (

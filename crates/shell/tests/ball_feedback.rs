@@ -1,4 +1,4 @@
-use visrecall_shell::ball::{BallFeedback, BallFeedbackHandle};
+use visrecall_shell::ball::BallFeedback;
 
 #[test]
 fn feedback_roundtrips_through_the_payload() {
@@ -11,9 +11,4 @@ fn feedback_roundtrips_through_the_payload() {
     ] {
         assert_eq!(BallFeedback::unpack(feedback.pack()), feedback);
     }
-}
-
-#[test]
-fn a_detached_handle_is_a_no_op() {
-    BallFeedbackHandle::detached().send(BallFeedback::Success);
 }

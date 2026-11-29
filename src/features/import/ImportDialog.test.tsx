@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
+import { queryKeys } from "../../lib/queryClient";
 import { ImportDialog } from "./ImportDialog";
 
 const task = {
@@ -55,8 +56,10 @@ const commands = vi.hoisted(() => ({
 vi.mock("../../lib/bindings", () => ({ commands }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {} }));
 
-function renderDialog(node: ReactNode = <ImportDialog searching={false} onShowAll={() => {}} onClose={() => {}} />) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function renderDialog(
+  node: ReactNode = <ImportDialog searching={false} onShowAll={() => {}} onClose={() => {}} />,
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   return render(<QueryClientProvider client={client}>{node}</QueryClientProvider>);
 }
 
@@ -105,16 +108,19 @@ test("asks before closing an unsubmitted text draft", () => {
   expect(onClose).not.toHaveBeenCalled();
 });
 
-test("no longer lists previous imports on the entry view", async () => {
-  // 导入任务完成即从库里删除，历史列表一并下线：只剩「继续目录扫描」入口。
-  commands.listImportTasks.mockResolvedValueOnce([
-    { ...scannedTask, id: "old-1", kind: "files", status: "completed", succeededCount: 3 },
+test("重开导入弹窗时，缓存中的终态目录扫描不能继续", () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  // 重开时可能还留有上一次轮询结果，终态任务不能显示恢复入口。
+  client.setQueryData(queryKeys.importTasks, [
+    { ...scannedTask, status: "cancelled" },
+    { ...scannedTask, id: "scan-2", status: "failed" },
   ]);
-  renderDialog();
-  expect(await screen.findByRole("button", { name: "选择文件" })).toBeInTheDocument();
-  await waitFor(() => expect(commands.listImportTasks).toHaveBeenCalled());
-  expect(screen.queryByText("最近导入")).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: /文件导入/ })).not.toBeInTheDocument();
+
+  renderDialog(undefined, client);
+
+  expect(screen.getByRole("dialog", { name: "添加素材" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /继续查看目录扫描/ })).not.toBeInTheDocument();
+  expect(commands.listImportSources).not.toHaveBeenCalled();
 });
 
 test("scans and paginates a directory before confirming reference import", async () => {
@@ -160,9 +166,7 @@ test("updates scan counts and applies cancellation without waiting for another p
   expect(screen.queryByRole("button", { name: "确认引用导入" })).not.toBeInTheDocument();
 });
 
-test("recovers a running directory scan when the dialog is reopened", async () => {
-  const firstRender = renderDialog();
-  firstRender.unmount();
+test("重开导入弹窗并继续运行中的扫描时，恢复目录和扫描进度", async () => {
   const runningScan = { ...scannedTask, status: "running", totalCount: 42, skippedCount: 0 };
   commands.listImportTasks.mockResolvedValueOnce([runningScan]);
   commands.getImportTask.mockResolvedValueOnce(runningScan);

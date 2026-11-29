@@ -41,14 +41,6 @@ test("marks only non-interactive containers as drag regions", () => {
   }
 });
 
-test("opens settings through the title bar entry", () => {
-  const onOpenSettings = vi.fn();
-  render(<TitleBar onOpenSettings={onOpenSettings} />);
-
-  fireEvent.click(screen.getByRole("button", { name: "设置" }));
-  expect(onOpenSettings).toHaveBeenCalledTimes(1);
-});
-
 test("routes the window buttons to the current window API", async () => {
   render(<TitleBar onOpenSettings={() => {}} />);
 

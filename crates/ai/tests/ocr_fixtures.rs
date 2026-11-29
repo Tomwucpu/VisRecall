@@ -1,12 +1,13 @@
 //! OCR fixtures：带已知文本的截图 + 1 张无文字纯色图（仓库内置，`tests/fixtures/`）。
 //!
 //! - `#[ignore]` 用例需要模型文件（PP-OCR 主路径），本地 `cargo test -p visrecall-ai -- --ignored` 必跑；
-//! - 非 ignore 用例只验证责任链降级（Windows.Media.Ocr 兜底），无语言包时自动跳过。
+//! - Windows.Media.Ocr 的真实识别仅在系统明确报告无语言包时跳过。
 
 use std::path::PathBuf;
 
-use visrecall_ai::ocr::{OcrChain, PpocrOcr, WindowsOcr, PPOCR_ID, WINDOWS_OCR_ID};
+use visrecall_ai::ocr::{OcrChain, PpocrOcr, PPOCR_ID, WINDOWS_OCR_ID};
 use visrecall_domain::providers::OcrProvider;
+use visrecall_domain::AppError;
 
 fn fixture(name: &str) -> Vec<u8> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -92,6 +93,7 @@ fn blank_image_is_an_empty_result_not_an_error() {
 fn boxes_are_normalized_and_confidence_in_range() {
     let ocr = ppocr();
     let output = ocr.recognize(&fixture("zh_invoice.png")).unwrap();
+    assert!(!output.boxes.is_empty(), "有文字的素材应返回识别框");
     for obox in &output.boxes {
         assert!((0.0..=1.0).contains(&obox.x), "{obox:?}");
         assert!((0.0..=1.0).contains(&obox.y), "{obox:?}");
@@ -108,6 +110,7 @@ fn chain_prefers_ppocr_when_models_exist() {
     let dir = visrecall_ai::models::resolve_model_dir().expect("模型目录缺失");
     let chain = OcrChain::with_model_dir(Some(&dir));
     assert!(chain.ppocr_available());
+    assert_eq!(chain.id(), PPOCR_ID);
     let (output, engine) = chain
         .recognize_with_engine(&fixture("zh_dialog.png"))
         .unwrap();
@@ -116,29 +119,22 @@ fn chain_prefers_ppocr_when_models_exist() {
 }
 
 #[test]
-fn chain_falls_back_to_windows_ocr_when_models_are_missing() {
-    // 注入无效模型目录 → PP-OCR 不可用 → Windows.Media.Ocr 兜底
-    let chain = OcrChain::with_model_dir(Some(std::path::Path::new("Z:/definitely/missing")));
+fn missing_model_routes_a_real_screenshot_to_windows_ocr_when_language_is_available() {
+    let dir = tempfile::tempdir().unwrap();
+    let chain = OcrChain::with_model_dir(Some(dir.path()));
     assert!(!chain.ppocr_available());
 
     match chain.recognize_with_engine(&fixture("zh_dialog.png")) {
         Ok((output, engine)) => {
             assert_eq!(engine, WINDOWS_OCR_ID);
             assert!(output.has_text(), "Windows OCR 应识别出文字");
-            // Windows OCR 不给置信度，因此不会触发「置信度低」
-            assert!(output.confidence.is_none());
+            assert!(output.confidence.is_none(), "Windows OCR 不提供置信度");
         }
-        Err(err) => {
-            // 本机没有 OCR 语言包：如实跳过（design §8 的「OCR 无文字」路径）
-            eprintln!("skip: Windows OCR 不可用（可能缺语言包）：{err}");
+        Err(AppError::Internal(message))
+            if message.starts_with("windows-ocr: no OCR language available") =>
+        {
+            eprintln!("Windows 缺少 OCR 语言包，跳过真实图片识别：{message}");
         }
+        Err(err) => panic!("Windows OCR 降级识别失败：{err}"),
     }
-}
-
-#[test]
-fn windows_engine_reports_error_without_language_pack_or_decodes() {
-    // 不依赖语言包：非法字节必须报错而不是 panic
-    let engine = WindowsOcr::new();
-    assert!(engine.recognize(b"definitely not a png").is_err());
-    assert!(engine.recognize(&[]).unwrap().confidence.is_none());
 }

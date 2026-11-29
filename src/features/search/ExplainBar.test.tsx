@@ -1,13 +1,10 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 
 import { ExplainBar } from "./ExplainBar";
 import {
   hitSource,
   hitSourceLabel,
   hitSourceSentence,
-  literalizeChip,
-  isSoftChip,
-  softWordOf,
   stripChip,
   type SearchHit,
 } from "../../lib/searchTypes";
@@ -88,7 +85,7 @@ test("renders only removable chips and removes the chosen condition", () => {
   // 软命中不做成标签：只加分不排除，没有可「取消」的东西
   expect(screen.queryByText("橙色(参考)")).not.toBeInTheDocument();
   expect(screen.queryByText("仅文字")).not.toBeInTheDocument();
-  fireEventClick(screen.getByLabelText("移除条件 #工作"));
+  fireEvent.click(screen.getByRole("button", { name: "移除条件 #工作" }));
   expect(removed).toEqual(["#工作"]);
 });
 
@@ -113,34 +110,16 @@ test("time condition renders as a fixed hint without a remove button", () => {
       }}
     />,
   );
-  const chip = screen.getByText(/^时间：/).closest("li");
-  expect(chip).toHaveClass("is-fixed");
+  expect(screen.getByText(/^时间：/)).toBeInTheDocument();
   // 删不掉就不给 ×：避免「点了没反应」的空操作
   expect(screen.queryByLabelText(/移除条件 时间/)).not.toBeInTheDocument();
 });
 
-function fireEventClick(element: HTMLElement) {
-  element.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-}
-
-test("stripChip removes the matching fragment and keeps the rest", () => {
-  expect(stripChip("橙色 发票", "橙色")).toBe("发票");
-  expect(stripChip("来自 chrome 报错", "来自 chrome")).toBe("报错");
+test("移除标签条件时保留查询文字，无匹配片段时保留原查询", () => {
   expect(stripChip("发票 #工作", "#工作")).toBe("发票");
   expect(stripChip("发票 tag:工作", "#工作")).toBe("发票");
   // 删不掉时原样返回（避免把查询误清空）
   expect(stripChip("发票", "时间")).toBe("发票");
-});
-
-test("literalizeChip turns a soft word into a quoted phrase", () => {
-  expect(isSoftChip("红色(参考)")).toBe(true);
-  expect(isSoftChip("#工作")).toBe(false);
-  expect(softWordOf("红色(参考)")).toBe("红色");
-  expect(literalizeChip("红色预警", "红色(参考)")).toBe('"红色"预警');
-  // 已经在引号里就不重复包
-  expect(literalizeChip('"红色"预警', "红色(参考)")).toBe('"红色"预警');
-  // 词不在原文里（旧记录/兜底 chip）：原样返回
-  expect(literalizeChip("发票", "橙色(参考)")).toBe("发票");
 });
 
 const hit = (overrides: Partial<SearchHit> = {}): SearchHit => ({

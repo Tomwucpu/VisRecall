@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, test, vi } from "vitest";
 
@@ -100,6 +100,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // 先卸载 Toast 订阅者，再清理共享状态和计时器。
+  cleanup();
   resetToasts();
 });
 
@@ -232,72 +234,53 @@ test("test connection reports success and failure states", async () => {
   expect(await screen.findByText("测试失败：HTTP 401")).toBeInTheDocument();
 });
 
-test("cloud image ai switch is off by default and persists a toggle", async () => {
+const cloudToggles = [
+  {
+    label: "图片上传云端解析",
+    setter: "setCloudImageAi",
+    savedSettings: (enabled: boolean) => settings(false, enabled),
+  },
+  {
+    label: "文本上传云端解析",
+    setter: "setCloudTextAi",
+    savedSettings: (enabled: boolean) => settings(enabled),
+  },
+] as const;
+
+test.each(cloudToggles)("$label 默认关闭，保存后显示持久化状态", async ({
+  label, setter, savedSettings,
+}) => {
   vi.spyOn(api, "getModelConfig").mockResolvedValue(EMPTY);
   let enabled = false;
-  vi.spyOn(api, "getSettings").mockImplementation(async () => settings(false, enabled));
-  const save = vi.spyOn(api, "setCloudImageAi").mockImplementation(async (next) => {
+  vi.mocked(api.getSettings).mockImplementation(async () => savedSettings(enabled));
+  const save = vi.spyOn(api, setter).mockImplementation(async (next) => {
     enabled = next;
   });
   renderPane();
 
-  const toggle = await screen.findByRole("switch", { name: "图片上传云端解析" });
-  expect(toggle).toHaveAttribute("aria-checked", "false");
+  const toggle = await screen.findByRole("switch", { name: label });
   await waitFor(() => expect(toggle).toBeEnabled());
+  expect(toggle).not.toBeChecked();
 
   fireEvent.click(toggle);
-  await waitFor(() => expect(save).toHaveBeenCalledWith(true));
-  await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
+  await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith(true));
+  // 重新读取设置后，界面以持久化结果为准。
+  await waitFor(() => expect(toggle).toBeChecked());
 });
 
-test("cloud image ai toggle failure keeps the old state and reports an error", async () => {
+test.each(cloudToggles)("$label 保存失败时保持关闭并提示错误", async ({ label, setter }) => {
   vi.spyOn(api, "getModelConfig").mockResolvedValue(EMPTY);
-  vi.spyOn(api, "setCloudImageAi").mockRejectedValue({
+  const save = vi.spyOn(api, setter).mockRejectedValue({
     code: "DATABASE",
     message: "database is locked",
   });
   renderPane();
 
-  const toggle = await screen.findByRole("switch", { name: "图片上传云端解析" });
+  const toggle = await screen.findByRole("switch", { name: label });
   await waitFor(() => expect(toggle).toBeEnabled());
   fireEvent.click(toggle);
 
   expect(await screen.findByText(/保存失败/)).toBeInTheDocument();
-  expect(toggle).toHaveAttribute("aria-checked", "false");
-});
-
-test("cloud text ai switch is off by default and persists a toggle", async () => {
-  vi.spyOn(api, "getModelConfig").mockResolvedValue(EMPTY);
-  let enabled = false;
-  vi.spyOn(api, "getSettings").mockImplementation(async () => settings(enabled));
-  const save = vi.spyOn(api, "setCloudTextAi").mockImplementation(async (next) => {
-    enabled = next;
-  });
-  renderPane();
-
-  const toggle = await screen.findByRole("switch", { name: "文本上传云端解析" });
-  expect(toggle).toHaveAttribute("aria-checked", "false");
-  // 设置到达前开关是禁用的（避免把「未读到」当成「关闭」写回去）。
-  await waitFor(() => expect(toggle).toBeEnabled());
-
-  fireEvent.click(toggle);
-  await waitFor(() => expect(save).toHaveBeenCalledWith(true));
-  // 保存后重新读取设置，开关跟着落盘值走
-  await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
-});
-
-test("cloud text ai toggle failure keeps the old state and reports an error", async () => {
-  vi.spyOn(api, "getModelConfig").mockResolvedValue(EMPTY);
-  vi.spyOn(api, "setCloudTextAi").mockRejectedValue({
-    code: "DATABASE",
-    message: "database is locked",
-  });
-  renderPane();
-
-  const toggle = await screen.findByRole("switch", { name: "文本上传云端解析" });
-  await waitFor(() => expect(toggle).toBeEnabled());
-  fireEvent.click(toggle);
-
-  expect(await screen.findByText(/保存失败/)).toBeInTheDocument();
-  expect(toggle).toHaveAttribute("aria-checked", "false");
+  expect(save).toHaveBeenCalledExactlyOnceWith(true);
+  expect(toggle).not.toBeChecked();
 });

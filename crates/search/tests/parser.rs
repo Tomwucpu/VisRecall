@@ -3,6 +3,7 @@
 //! `to_sql` 占位符一致性、以及**真实 SQLite** 上的候选集正确性。
 
 use proptest::prelude::*;
+use proptest::test_runner::FileFailurePersistence;
 
 use visrecall_domain::insight::{ChartType, PrimaryColor};
 use visrecall_domain::item::ItemKind;
@@ -191,7 +192,14 @@ fn rule_word_strategy() -> impl Strategy<Value = String> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(256))]
+    #![proptest_config({
+        let mut config = ProptestConfig::with_cases(256);
+        // 使用同目录的历史回归种子，同时保留通过环境变量关闭持久化的能力。
+        if let Some(persistence) = &mut config.failure_persistence {
+            *persistence = Box::new(FileFailurePersistence::WithSource("proptest-regressions"));
+        }
+        config
+    })]
 
     #[test]
     fn arbitrary_input_never_panics(raw in ".{0,80}") {
@@ -512,8 +520,15 @@ fn item_kind_enum_covers_chip_labels() {
 }
 
 #[test]
-fn parse_query_uses_current_time_by_default() {
-    let query = parse_query("今天");
-    let range = query.time.expect("今天应识别");
-    assert!(range.contains(visrecall_domain::now_millis()));
+fn parse_today_uses_the_local_day_during_the_call() {
+    let before = visrecall_domain::now_millis();
+    let range = parse_query("今天").time.expect("今天应识别");
+    let after = visrecall_domain::now_millis();
+
+    // 解析调用可能正好跨过午夜，调用前后的任一天都合理。
+    let expected = [
+        parse_query_at("今天", before).time,
+        parse_query_at("今天", after).time,
+    ];
+    assert!(expected.contains(&Some(range)), "实际范围 {range:?}");
 }

@@ -313,22 +313,3 @@ impl TextProvider for FakeText {
         Ok(self.summary.lock().unwrap().clone())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn fake_embed_is_deterministic_and_text_specific() {
-        assert_eq!(FakeEmbed::vector_for("发票"), FakeEmbed::vector_for("发票"));
-        assert_ne!(FakeEmbed::vector_for("发票"), FakeEmbed::vector_for("报错"));
-        assert_eq!(FakeEmbed::vector_for("x").len(), 8);
-    }
-
-    #[test]
-    fn fail_specs_map_to_expected_variants() {
-        assert!(FakeFail::Config("401".into()).to_error().is_config_error());
-        assert!(FakeFail::Provider("500".into()).to_error().is_retryable());
-        assert!(!FakeFail::Schema("bad".into()).to_error().is_retryable());
-    }
-}

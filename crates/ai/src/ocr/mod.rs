@@ -122,26 +122,15 @@ mod tests {
     }
 
     #[test]
-    fn chain_with_bad_model_dir_degrades_instead_of_failing() {
-        let chain = OcrChain::with_model_dir(Some(Path::new("Z:/definitely/missing")));
+    fn missing_model_directory_routes_empty_input_to_windows_ocr() {
+        let dir = tempfile::tempdir().unwrap();
+        let chain = OcrChain::with_model_dir(Some(dir.path()));
         assert!(!chain.ppocr_available());
         assert_eq!(chain.id(), WINDOWS_OCR_ID);
-    }
 
-    #[test]
-    fn chain_with_real_models_prefers_ppocr() {
-        let Ok(dir) = crate::models::resolve_model_dir() else {
-            return; // 无模型环境跳过
-        };
-        let chain = OcrChain::with_model_dir(Some(&dir));
-        assert!(chain.ppocr_available());
-        assert_eq!(chain.id(), PPOCR_ID);
-    }
-
-    #[test]
-    fn empty_image_yields_empty_output_from_windows_engine() {
-        let chain = OcrChain::with_model_dir(Some(Path::new("Z:/definitely/missing")));
-        let out = chain.recognize(&[]).expect("空输入不应报错");
+        // 空输入也要经过引擎选择，无需安装 Windows OCR 语言包。
+        let (out, engine) = chain.recognize_with_engine(&[]).expect("空输入不应报错");
+        assert_eq!(engine, WINDOWS_OCR_ID);
         assert!(!out.has_text());
         assert!(out.boxes.is_empty());
         assert!(out.confidence.is_none());

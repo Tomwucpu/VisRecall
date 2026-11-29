@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { resetToasts } from "../../lib/toast";
@@ -172,15 +172,18 @@ function renderPanelWithClient(node: ReactNode) {
 }
 
 afterEach(() => {
+  // 先卸载 Toast 订阅者，再清理共享状态和计时器。
+  cleanup();
   resetToasts();
   vi.clearAllMocks();
 });
 
-test("shows the AI summary placeholder and keeps copy disabled", async () => {
+test("AI 描述待解析时显示占位，并禁止复制和编辑描述", async () => {
   renderPanel(<DetailPanel item={item} onClose={() => {}} />);
 
   expect(await screen.findByText("待解析")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "复制" })).toBeDisabled();
+  expect(screen.queryByRole("textbox", { name: "编辑 AI 描述" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "复制原图" })).toBeEnabled();
 });
 
@@ -597,50 +600,58 @@ test("hides the ocr editor when the text was truncated", async () => {
   expect(screen.getByText(/识别文字超过/)).toBeInTheDocument();
 });
 
-test("keeps an empty body editable", async () => {
+test.each([
+  { state: "为空", bodyText: "" },
+  { state: "缺失", bodyText: null },
+])("正文$state 时仍可编辑，但不能复制", async ({ bodyText }) => {
   commands.getItemExt.mockResolvedValueOnce(
-    detailWith({ bodyText: "", bodyTextEditable: true }, { kind: "text" }),
+    detailWith({ bodyText, bodyTextEditable: true }, { kind: "text" }),
   );
   renderPanel(<DetailPanel item={{ ...item, kind: "text" }} onClose={() => {}} />);
 
-  await waitFor(() => expect(screen.getByLabelText("编辑原文")).toHaveValue(""));
+  expect(await screen.findByRole("textbox", { name: "编辑原文" })).toHaveValue("");
+  expect(screen.getByRole("button", { name: "复制正文" })).toBeDisabled();
+  if (bodyText === null) {
+    expect(screen.getByText(/可直接在上面补录/)).toBeInTheDocument();
+  }
 });
 
-test("groups the summary copy action on the right and hides editing while unparsed", async () => {
+test.each([
+  {
+    field: "AI 描述",
+    label: "编辑 AI 描述",
+    action: "保存 AI 描述",
+    extras: { summary: "旧描述", summarySource: "vlm" } as const,
+    text: "旧描述",
+    save: commands.itemSummarySet,
+  },
+  {
+    field: "识别文字",
+    label: "编辑识别文字",
+    action: "保存识别文字",
+    extras: { ocrText: "模型识别的文字", ocrTextTruncated: false },
+    text: "模型识别的文字",
+    save: commands.itemOcrTextSet,
+  },
+])("$field 未修改时，编辑框失焦会隐藏保存操作且不写入", async ({
+  label, action, extras, text, save,
+}) => {
+  commands.getItemExt.mockResolvedValueOnce(detailWith(extras));
   renderPanel(<DetailPanel item={item} onClose={() => {}} />);
-  await screen.findByText("待解析");
+  const area = await screen.findByRole("textbox", { name: label });
+  const saveButton = { name: action };
 
-  const copy = screen.getByRole("button", { name: "复制" });
-  const group = copy.closest(".d-sec-actions") as HTMLElement | null;
-
-  // 复制仍在右侧按钮组里，不会因为缺少徽标被 space-between 拆到中间。
-  expect(group).not.toBeNull();
-  expect(group?.parentElement).toHaveClass("d-sec-head");
-  // 待解析（识别状态）不提供编辑入口。
-  expect(screen.queryByLabelText("编辑 AI 描述")).not.toBeInTheDocument();
-});
-
-test("hides the summary actions after blur when nothing changed", async () => {
-  commands.getItemExt.mockResolvedValueOnce(
-    detailWith({ summary: "旧描述", summarySource: "vlm" }),
-  );
-  renderPanel(<DetailPanel item={item} onClose={() => {}} />);
-  await waitFor(() =>
-    expect(screen.getByLabelText("编辑 AI 描述")).toHaveValue("旧描述"),
-  );
-
-  const area = screen.getByLabelText("编辑 AI 描述");
+  expect(area).toHaveValue(text);
+  expect(screen.queryByRole("button", saveButton)).not.toBeInTheDocument();
   fireEvent.focus(area);
-  expect(screen.getByRole("button", { name: "保存 AI 描述" })).toBeInTheDocument();
-
+  expect(screen.getByRole("button", saveButton)).toBeDisabled();
   fireEvent.blur(area);
-  await waitFor(() =>
-    expect(screen.queryByRole("button", { name: "保存 AI 描述" })).not.toBeInTheDocument(),
-  );
-  expect(commands.itemSummarySet).not.toHaveBeenCalled();
+
+  expect(screen.queryByRole("button", saveButton)).not.toBeInTheDocument();
+  expect(save).not.toHaveBeenCalled();
 });
 
-test("keeps the summary actions after blur when there are changes", async () => {
+test("AI 描述有未保存改动时，失焦后保留草稿和保存按钮", async () => {
   commands.getItemExt.mockResolvedValueOnce(
     detailWith({ summary: "旧描述", summarySource: "vlm" }),
   );
@@ -658,77 +669,29 @@ test("keeps the summary actions after blur when there are changes", async () => 
   expect(area).toHaveValue("改了一点");
 });
 
-test("hides the ocr actions after blur when nothing changed", async () => {
-  commands.getItemExt.mockResolvedValueOnce(
-    detailWith({ ocrText: "模型识别的文字", ocrTextTruncated: false }),
-  );
-  renderPanel(<DetailPanel item={item} onClose={() => {}} />);
-  await waitFor(() =>
-    expect(screen.getByLabelText("编辑识别文字")).toHaveValue("模型识别的文字"),
-  );
+test.each([
+  {
+    field: "正文",
+    kind: "text",
+    extras: { bodyText: "正文内容", bodyTextEditable: true },
+    text: "正文内容",
+    toast: "已复制原文",
+  },
+  {
+    field: "识别文字",
+    kind: "image",
+    extras: { ocrText: "识别内容" },
+    text: "识别内容",
+    toast: "已复制识别文字",
+  },
+])("复制$field 时将已加载的内容写入剪贴板", async ({ field, kind, extras, text, toast }) => {
+  commands.getItemExt.mockResolvedValueOnce(detailWith(extras, { kind }));
+  renderPanel(<DetailPanel item={{ ...item, kind }} onClose={() => {}} />);
 
-  const area = screen.getByLabelText("编辑识别文字");
-  fireEvent.focus(area);
-  expect(screen.getByRole("button", { name: "保存识别文字" })).toBeInTheDocument();
+  const copy = await screen.findByRole("button", { name: "复制" + field });
+  await waitFor(() => expect(copy).toBeEnabled());
+  fireEvent.click(copy);
 
-  fireEvent.blur(area);
-  await waitFor(() =>
-    expect(screen.queryByRole("button", { name: "保存识别文字" })).not.toBeInTheDocument(),
-  );
-  expect(commands.itemOcrTextSet).not.toHaveBeenCalled();
-});
-
-test("copies the body text", async () => {
-  commands.getItemExt.mockResolvedValueOnce(
-    detailWith({ bodyText: "正文内容", bodyTextEditable: true }, { kind: "text" }),
-  );
-  renderPanel(<DetailPanel item={{ ...item, kind: "text" }} onClose={() => {}} />);
-  await waitFor(() =>
-    expect(screen.getByLabelText("编辑原文")).toHaveValue("正文内容"),
-  );
-
-  fireEvent.click(screen.getByRole("button", { name: "复制正文" }));
-
-  await waitFor(() => expect(writeText).toHaveBeenCalledWith("正文内容"));
-  expect(await screen.findByText("已复制原文")).toBeInTheDocument();
-});
-
-test("copies the ocr text", async () => {
-  commands.getItemExt.mockResolvedValueOnce(detailWith({ ocrText: "识别内容" }));
-  renderPanel(<DetailPanel item={item} onClose={() => {}} />);
-  await waitFor(() =>
-    expect(screen.getByLabelText("编辑识别文字")).toHaveValue("识别内容"),
-  );
-
-  fireEvent.click(screen.getByRole("button", { name: "复制识别文字" }));
-
-  await waitFor(() => expect(writeText).toHaveBeenCalledWith("识别内容"));
-  expect(await screen.findByText("已复制识别文字")).toBeInTheDocument();
-});
-
-test("keeps a missing body editable and disables copy", async () => {
-  commands.getItemExt.mockResolvedValueOnce(
-    detailWith({ bodyText: null, bodyTextEditable: true }, { kind: "text" }),
-  );
-  renderPanel(<DetailPanel item={{ ...item, kind: "text" }} onClose={() => {}} />);
-
-  await waitFor(() => expect(screen.getByLabelText("编辑原文")).toHaveValue(""));
-  expect(screen.getByText(/可直接在上面补录/)).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "复制正文" })).toBeDisabled();
-});
-
-test("keeps the summary editor always mounted like the note", async () => {
-  commands.getItemExt.mockResolvedValueOnce(
-    detailWith({ summary: "旧描述", summarySource: "vlm" }),
-  );
-  renderPanel(<DetailPanel item={item} onClose={() => {}} />);
-  await waitFor(() =>
-    expect(screen.getByLabelText("编辑 AI 描述")).toHaveValue("旧描述"),
-  );
-
-  const area = screen.getByLabelText("编辑 AI 描述");
-  expect(area).toHaveValue("旧描述");
-  // 没有动作时不预留按钮行高度（与备注的 .has-actions 一致）。
-  expect(area.closest(".d-note-wrap")).not.toHaveClass("has-actions");
-  expect(screen.queryByTitle("修改这段 AI 描述")).not.toBeInTheDocument();
+  expect(await screen.findByText(toast)).toBeInTheDocument();
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(text);
 });

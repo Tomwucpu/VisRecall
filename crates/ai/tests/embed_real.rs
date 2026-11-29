@@ -5,7 +5,7 @@
 
 use std::time::Instant;
 
-use visrecall_ai::embedder::{BgeEmbedder, CACHE_CAPACITY, DIM, MAX_TOKENS, MODEL_ID};
+use visrecall_ai::embedder::{BgeEmbedder, DIM, MAX_TOKENS, MODEL_ID};
 use visrecall_domain::providers::EmbeddingProvider;
 
 fn embedder() -> BgeEmbedder {
@@ -155,28 +155,6 @@ fn related_texts_are_closer_than_unrelated() {
         passed,
         pairs.len(),
         "语义 sanity 必须全通过，实际 {passed}/10"
-    );
-}
-
-#[test]
-#[ignore = "needs real model files under models/"]
-fn query_cache_short_circuits_recomputation() {
-    let embedder = embedder();
-    let text = "缓存命中测试：季度营收漏斗图".to_string();
-
-    let cold = Instant::now();
-    let first = embedder.embed_sync(std::slice::from_ref(&text)).unwrap();
-    let cold_ms = cold.elapsed().as_secs_f64() * 1000.0;
-
-    let warm = Instant::now();
-    let second = embedder.embed_sync(std::slice::from_ref(&text)).unwrap();
-    let warm_ms = warm.elapsed().as_secs_f64() * 1000.0;
-
-    assert_eq!(first, second, "缓存不得改变结果");
-    println!("cache: cold={cold_ms:.2}ms warm={warm_ms:.4}ms (capacity={CACHE_CAPACITY})");
-    assert!(
-        warm_ms < cold_ms / 2.0,
-        "第二次应显著更快（cold={cold_ms:.2}ms warm={warm_ms:.4}ms）"
     );
 }
 

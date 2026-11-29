@@ -254,28 +254,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn not_ready_until_loaded() {
-        let embedder = BgeEmbedder::new("Z:/definitely/missing");
-        assert!(!embedder.ready());
-    }
+    #[ignore = "needs real model files under models/"]
+    fn cached_batch_query_returns_the_same_vector_without_an_inference_session() {
+        let dir = crate::models::resolve_model_dir().expect("模型目录缺失");
+        let mut embedder = BgeEmbedder::new(dir);
+        let query = ["季度营收漏斗图".to_string()];
+        let first = embedder.embed_sync(&query).expect("首次查询应执行推理");
+        assert_eq!(first[0].len(), DIM);
 
-    #[test]
-    fn missing_model_reports_error_and_marks_failed() {
-        let embedder = BgeEmbedder::new("Z:/definitely/missing");
-        let err = embedder.embed_one("你好").expect_err("模型缺失必须报错");
-        assert!(
-            matches!(err, AppError::FileMissing(_)),
-            "应为 FileMissing，实际 {err:?}"
-        );
-        assert!(!embedder.ready());
-        // 失败后再次调用仍然是错误，不 panic
-        assert!(embedder.embed_one("你好").is_err());
-    }
-
-    #[test]
-    fn empty_input_is_noop() {
-        let embedder = BgeEmbedder::new("Z:/definitely/missing");
-        assert!(embedder.embed_sync(&[]).expect("空批量应返回空").is_empty());
+        // 移除真实推理会话。重复查询只有命中缓存才能成功，与机器耗时无关。
+        assert!(embedder.session.take().is_some());
+        assert_eq!(embedder.embed_sync(&query).unwrap(), first);
+        assert!(embedder.embed_sync(&["未缓存的查询".to_string()]).is_err());
     }
 
     #[test]

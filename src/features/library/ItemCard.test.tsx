@@ -25,22 +25,31 @@ const base: ItemCardData = {
   thumbUrl: null,
 };
 
-test("shows parsing status", () => {
-  render(<ItemCard item={base} />);
-  expect(screen.getByText("解析中")).toBeInTheDocument();
+test("素材状态变化时只显示当前需要的状态徽标", () => {
+  const labels = [
+    ["parsing", "解析中"],
+    ["pending", "待解析"],
+    ["failed", "失败"],
+    ["teleported", "未知状态"],
+  ] as const;
+  const { rerender } = render(<ItemCard item={{ ...base, status: "ready" }} />);
+  expect(screen.queryByText("正常")).not.toBeInTheDocument();
+  for (const [, label] of labels) {
+    expect(screen.queryByText(label)).not.toBeInTheDocument();
+  }
+
+  for (const [status, expected] of labels) {
+    rerender(<ItemCard item={{ ...base, status }} />);
+    expect(screen.getByText(expected)).toBeInTheDocument();
+    for (const [, label] of labels.filter(([, label]) => label !== expected)) {
+      expect(screen.queryByText(label)).not.toBeInTheDocument();
+    }
+  }
 });
 
 test("shows ready thumbnail", () => {
   render(<ItemCard item={{ ...base, id: "2", status: "ready", thumbUrl: "visrecall://thumb/2" }} />);
   expect(screen.getByRole("img")).toHaveAttribute("src", "visrecall://thumb/2");
-});
-
-test("hides the status badge for a normal item but keeps it for abnormal ones", () => {
-  const { rerender } = render(<ItemCard item={{ ...base, status: "ready" }} />);
-  expect(screen.queryByText("正常")).not.toBeInTheDocument();
-
-  rerender(<ItemCard item={{ ...base, status: "failed" }} />);
-  expect(screen.getByText("失败")).toBeInTheDocument();
 });
 
 test("copies the original from the card without opening the detail", async () => {
@@ -53,14 +62,6 @@ test("copies the original from the card without opening the detail", async () =>
     expect(commands.copyItemOriginal).toHaveBeenCalledWith("1");
   });
   expect(onOpen).not.toHaveBeenCalled();
-});
-
-test("shows status label for pending and failed", () => {
-  const { rerender } = render(<ItemCard item={{ ...base, status: "pending" }} />);
-  expect(screen.getByText("待解析")).toBeInTheDocument();
-
-  rerender(<ItemCard item={{ ...base, status: "failed" }} />);
-  expect(screen.getByText("失败")).toBeInTheDocument();
 });
 
 test("shows source metadata and placeholder without thumb", () => {
@@ -183,11 +184,9 @@ test("shows a fallback time instead of throwing on an invalid capturedAt", () =>
   expect(screen.getByText("未知时间")).toBeInTheDocument();
 });
 
-test("falls back to Chinese labels for unknown status and kind", () => {
-  render(<ItemCard item={{ ...base, status: "teleported", kind: "video" }} />);
-  expect(screen.getByText("未知状态")).toBeInTheDocument();
+test("素材类型未知时显示中文占位和类型徽标", () => {
+  render(<ItemCard item={{ ...base, status: "ready", kind: "video" }} />);
   // 未知类型同时出现在类型徽标和缩略图占位上。
   expect(screen.getAllByText("未知类型")).toHaveLength(2);
-  expect(screen.queryByText("teleported")).not.toBeInTheDocument();
   expect(screen.queryByText("video")).not.toBeInTheDocument();
 });

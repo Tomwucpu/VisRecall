@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { SettingsDto } from "../../lib/api";
 import { resetToasts } from "../../lib/toast";
@@ -68,6 +68,8 @@ function renderDialog(onClose = () => {}) {
 }
 
 afterEach(() => {
+  // 先卸载 Toast 订阅者，再清理共享状态和计时器。
+  cleanup();
   resetToasts();
   vi.clearAllMocks();
 });

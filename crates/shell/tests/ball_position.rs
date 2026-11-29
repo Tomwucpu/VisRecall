@@ -55,53 +55,93 @@ fn normalized_position_handles_negative_origins() {
     assert!((ny - 0.5).abs() < 0.001);
 }
 
-#[test]
-fn inside_the_work_area_is_kept_as_is() {
-    let displays = [primary_display()];
-    let desired = PhysicalPoint { x: 1200, y: 800 };
-    assert_eq!(clamp_ball_position(&displays, desired, 48), desired);
+fn point(x: i32, y: i32) -> PhysicalPoint {
+    PhysicalPoint { x, y }
 }
 
 #[test]
-fn clamps_beyond_the_bottom_right_corner() {
+fn clamps_only_out_of_bounds_axes_and_keeps_the_ball_above_the_taskbar() {
     let displays = [primary_display()];
-    assert_eq!(
-        clamp_ball_position(&displays, PhysicalPoint { x: 5000, y: 5000 }, 48),
-        PhysicalPoint {
-            x: 1920 - 48,
-            // 任务栏之上：使用 work_area 而不是 bounds。
-            y: 1040 - 48,
-        }
-    );
+    // 同一工作区覆盖区内、左上越界、右下越界和仅落在任务栏的情况。
+    for (desired, expected) in [
+        (point(1200, 800), point(1200, 800)),
+        (point(-100, -100), point(0, 0)),
+        (point(5000, 5000), point(1920 - 48, 1040 - 48)),
+        (point(100, 1030), point(100, 1040 - 48)),
+    ] {
+        assert_eq!(
+            clamp_ball_position(&displays, desired, 48),
+            expected,
+            "{desired:?}"
+        );
+    }
 }
 
 #[test]
-fn clamps_negative_coordinates_of_a_secondary_display() {
+fn keeps_or_clamps_negative_coordinates_on_a_secondary_display() {
     let displays = [
         display(
-            "\\\\.\\DISPLAY2",
+            "LEFT",
             PhysicalRect::new(-1920, -200, 1920, 1200),
             PhysicalRect::new(-1920, -200, 1920, 1160),
             false,
         ),
         primary_display(),
     ];
+    for (desired, expected) in [
+        (point(-1900, 20), point(-1900, 20)),
+        (point(-3000, 20), point(-1920, 20)),
+        (point(-3000, -500), point(-1920, -200)),
+    ] {
+        assert_eq!(
+            clamp_ball_position(&displays, desired, 48),
+            expected,
+            "{desired:?}"
+        );
+    }
+}
+
+#[test]
+fn clamp_uses_the_nearest_display() {
+    // 两台显示器之间留 1000px 空档：落在空档里的位置按最近的左屏夹取。
+    let displays = [
+        display(
+            "LEFT",
+            PhysicalRect::new(-2000, 0, 500, 1080),
+            PhysicalRect::new(-2000, 0, 500, 1080),
+            false,
+        ),
+        display(
+            "RIGHT",
+            PhysicalRect::new(0, 0, 1920, 1080),
+            PhysicalRect::new(0, 0, 1920, 1080),
+            true,
+        ),
+    ];
+
+    // (-1400, 500) 距左屏 100px、距右屏 1400px：左屏工作区右边界 = -2000 + 500 - 48。
     assert_eq!(
-        clamp_ball_position(&displays, PhysicalPoint { x: -3000, y: -500 }, 48),
-        PhysicalPoint { x: -1920, y: -200 }
+        clamp_ball_position(&displays, point(-1400, 500), 48),
+        point(-2000 + 500 - 48, 500)
     );
 }
 
 #[test]
-fn clamps_within_the_taskbar_work_area() {
-    let displays = [primary_display()];
-    let clamped = clamp_ball_position(&displays, PhysicalPoint { x: 100, y: 1030 }, 48);
-    assert_eq!(clamped.y, 1040 - 48);
-    assert!(clamped.y + 48 <= 1040);
+fn clamp_without_displays_returns_the_desired_position() {
+    assert_eq!(clamp_ball_position(&[], point(-5, 7), 48), point(-5, 7));
 }
 
 #[test]
-fn falls_back_to_the_desired_position_without_displays() {
-    let desired = PhysicalPoint { x: -7, y: 13 };
-    assert_eq!(clamp_ball_position(&[], desired, 48), desired);
+fn clamp_keeps_top_left_when_the_ball_is_larger_than_the_work_area() {
+    let displays = [display(
+        "TINY",
+        PhysicalRect::new(10, 20, 30, 30),
+        PhysicalRect::new(10, 20, 30, 30),
+        true,
+    )];
+
+    assert_eq!(
+        clamp_ball_position(&displays, point(100, 100), 48),
+        point(10, 20)
+    );
 }
