@@ -7,7 +7,7 @@ export function Privacy() {
 
   return (
     <section ref={ref} id="privacy" data-section="" className="section privacy-section">
-      <div className="container privacy-grid">
+      <div className={`container privacy-grid${t.privacy.vertical ? " has-inscription" : ""}`}>
         {t.privacy.vertical && (
           <div className="privacy-inscription" aria-hidden="true">
             <span className="vertical-inscription">{t.privacy.vertical}</span>
@@ -31,10 +31,11 @@ export function Privacy() {
 
         <div
           className={`privacy-visual reveal${visible ? " is-visible" : ""}`}
+          data-frame=""
           aria-hidden="true"
         >
           <div className="privacy-diagram-card">
-            <div className="privacy-local-zone">
+            <div className="privacy-local-zone" data-frame="">
               <div className="privacy-zone-title">{t.privacy.diagram.localTitle}</div>
               <ul className="privacy-local-list">
                 {t.privacy.diagram.localItems.map((label) => (
@@ -45,7 +46,7 @@ export function Privacy() {
 
             <div className="privacy-gate">
               <span className="privacy-gate-line" />
-              <div className="privacy-switch-pill">
+              <div className="privacy-switch-pill" data-frame="">
                 <span className="privacy-switch-track">
                   <i className="privacy-switch-thumb" />
                 </span>
@@ -57,7 +58,7 @@ export function Privacy() {
               <span className="privacy-gate-line" />
             </div>
 
-            <div className="privacy-cloud-zone">
+            <div className="privacy-cloud-zone" data-frame="">
               <div className="privacy-cloud-title">{t.privacy.diagram.cloudTitle}</div>
               <div className="privacy-cloud-desc">{t.privacy.diagram.cloudDesc}</div>
             </div>

@@ -44,6 +44,7 @@ export function Flow() {
         <div className="flow-track-wrap">
           <svg
             className="flow-brush-line"
+            data-draw-svg=""
             viewBox="0 0 1100 28"
             preserveAspectRatio="none"
             aria-hidden="true"
@@ -64,18 +65,21 @@ export function Flow() {
             {t.flow.steps.map((step, idx) => (
               <li
                 key={step.num}
+                data-frame=""
                 className={`flow-step reveal${visible ? " is-visible" : ""}`}
                 style={{ "--reveal-delay": `${idx * 70}ms` } as CSSProperties}
               >
                 <div className="flow-step-top">
-                  <span className="flow-step-icon">
-                    <StepIcon index={idx} />
-                  </span>
-                  <span className="flow-step-num" aria-hidden="true">
+                  <div className="flow-step-lead">
+                    <span className="flow-step-icon">
+                      <StepIcon index={idx} />
+                    </span>
+                    <h3 className="card-title">{step.title}</h3>
+                  </div>
+                  <span className="flow-step-num" data-highlight="sweep" aria-hidden="true">
                     {step.num}
                   </span>
                 </div>
-                <h3 className="card-title">{step.title}</h3>
                 <p className="card-body">{step.desc}</p>
               </li>
             ))}

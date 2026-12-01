@@ -1,0 +1,404 @@
+/* 复刻 winc.si 协同光标开场建造动画与鼠标跟随光环样式 */
+
+:root {
+  --c-blue: #2f4fb8;
+  --c-deep: #1e2f7e;
+  --c-ochre: #d9a532;
+  --c-red: #cf3f2c;
+  --c-maroon: #8e2a24;
+  --c-green: #4c7e37;
+  --c-olive: #8c9b3c;
+  --c-pink: #de7c93;
+  --c-violet: #6b55b3;
+  --c-pine: #2f5a2e;
+  --c-rust: #b5652a;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --c-blue: #8098f2;
+    --c-deep: #bfc9ff;
+    --c-ochre: #f3d27a;
+    --c-red: #f27e66;
+    --c-maroon: #efa996;
+    --c-green: #8fcb7a;
+    --c-olive: #c9d27a;
+    --c-pink: #f5acbe;
+    --c-violet: #b9a8f4;
+    --c-pine: #a8da94;
+    --c-rust: #f2a66b;
+  }
+}
+
+[data-theme="dark"] {
+  --c-blue: #8098f2;
+  --c-deep: #bfc9ff;
+  --c-ochre: #f3d27a;
+  --c-red: #f27e66;
+  --c-maroon: #efa996;
+  --c-green: #8fcb7a;
+  --c-olive: #c9d27a;
+  --c-pink: #f5acbe;
+  --c-violet: #b9a8f4;
+  --c-pine: #a8da94;
+  --c-rust: #f2a66b;
+}
+
+/* 11 种协作者光标色 */
+.k-blue { --hand: var(--c-blue); }
+.k-red { --hand: var(--c-red); }
+.k-green { --hand: var(--c-green); }
+.k-ochre { --hand: var(--c-ochre); }
+.k-violet { --hand: var(--c-violet); }
+.k-pink { --hand: var(--c-pink); }
+.k-rust { --hand: var(--c-rust); }
+.k-pine { --hand: var(--c-pine); }
+.k-deep { --hand: var(--c-deep); }
+.k-olive { --hand: var(--c-olive); }
+.k-maroon { --hand: var(--c-maroon); }
+
+/* 首帧准备期隐藏容器内容，避免字体与编排尚未就绪时闪烁 */
+html.is-preparing [data-section] .container {
+  visibility: hidden;
+}
+
+/* 启用 Winc 编排时，交由逐框与逐字系统控制显隐，避免与旧 .reveal 双重冲突 */
+html[data-reveal="active"] .reveal {
+  opacity: 1;
+  transform: none;
+  transition: none;
+}
+
+[data-section]:not(.site-nav) {
+  position: relative;
+}
+
+/* 首屏居中悬浮 Splash 图标（对齐 winc.si .splash） */
+.vr-splash {
+  display: none;
+  pointer-events: none;
+  user-select: none;
+}
+
+html[data-reveal="active"] .vr-splash {
+  display: block;
+  position: absolute;
+  top: clamp(7rem, 16vw, 12rem);
+  left: 50%;
+  translate: -50% -50%;
+  width: clamp(4.5rem, 8vw, 6.5rem);
+  height: auto;
+  z-index: 6;
+  opacity: 0;
+  filter: drop-shadow(0 16px 28px rgba(0, 0, 0, 0.18));
+  animation: 1.7s cubic-bezier(0.33, 1, 0.68, 1) forwards vrSplash;
+}
+
+@keyframes vrSplash {
+  0% {
+    opacity: 0;
+    scale: 0.88;
+  }
+  22%,
+  68% {
+    opacity: 1;
+    scale: 1;
+  }
+  100% {
+    opacity: 0;
+    scale: 1.06;
+  }
+}
+
+/* 编排显隐基元（使用 data-rv-* 属性以免 React 重渲染 className 时误删隐藏标记） */
+[data-rv-hidden] {
+  visibility: hidden !important;
+}
+
+.rv-arrive {
+  animation: 0.22s ease-out rv-arrive;
+}
+
+@keyframes rv-arrive {
+  from {
+    opacity: 0;
+  }
+}
+
+::highlight(rv-untyped) {
+  color: transparent;
+}
+
+[data-rv-clip] {
+  clip-path: inset(0 100% 0 0);
+}
+
+[data-draw-svg] [data-rv-svg="hidden"] {
+  opacity: 0;
+}
+
+[data-draw-svg] [data-rv-svg="shown"] {
+  opacity: 1;
+  transition: opacity 0.28s ease-out;
+}
+
+[data-highlight="sweep"][data-rv-unlit] {
+  clip-path: inset(0 100% 0 0);
+}
+
+[data-highlight="sweep"][data-rv-lit] {
+  animation: 0.46s cubic-bezier(0.33, 1, 0.68, 1) rv-sweep;
+}
+
+@keyframes rv-sweep {
+  0% {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+
+[data-highlight="fade"] {
+  transition: background-color 0.46s ease-out, opacity 0.46s ease-out;
+}
+
+[data-highlight="fade"][data-rv-unlit] {
+  opacity: 0;
+}
+
+/* 分区局部建造叠层（标尺参考线 + 蓝色选框 + 错字气泡） */
+.rv-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.rv-guide {
+  position: absolute;
+  width: 1px;
+  margin-left: -0.5px;
+  background: rgba(242, 72, 34, 0.6);
+  box-shadow: 0 0 3px rgba(242, 72, 34, 0.35);
+  transition: opacity 0.6s ease-out;
+}
+
+.rv-guide.is-full {
+  top: 0;
+  bottom: 0;
+}
+
+.rv-guide.rv-across {
+  width: auto;
+  height: 1px;
+  margin: -0.5px 0 0;
+}
+
+.rv-guide.rv-across.is-full {
+  inset: auto 0;
+}
+
+.rv-slip {
+  position: absolute;
+  white-space: pre;
+  color: var(--ink);
+  pointer-events: none;
+}
+
+.rv-frame {
+  --select: #0d99ff;
+  position: absolute;
+  box-shadow: inset 0 0 0 1px var(--select);
+  background: rgba(13, 153, 255, 0.05);
+  transition: opacity 0.3s ease-out;
+}
+
+.rv-frame.rv-text {
+  background: rgba(13, 153, 255, 0.03);
+}
+
+.rv-frame.rv-clash {
+  --select: var(--c-red);
+  background: color-mix(in srgb, var(--c-red) 10%, transparent);
+  animation: 0.32s ease-out rv-clash;
+}
+
+@keyframes rv-clash {
+  20%,
+  60% {
+    translate: -3px;
+  }
+  40%,
+  80% {
+    translate: 3px;
+  }
+}
+
+.rv-frame i {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  margin: -3.5px;
+  background: #ffffff;
+  box-shadow: inset 0 0 0 1px var(--select);
+}
+
+.rv-frame .tl {
+  top: 0;
+  left: 0;
+}
+
+.rv-frame .tr {
+  top: 0;
+  right: 0;
+  margin-right: -3.5px;
+}
+
+.rv-frame .bl {
+  bottom: 0;
+  left: 0;
+  margin-bottom: -3.5px;
+}
+
+.rv-frame .br {
+  right: 0;
+  bottom: 0;
+  margin: 0 -3.5px -3.5px 0;
+}
+
+.rv-badge {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  translate: -50% 7px;
+  padding: 1px 5px 2px;
+  border-radius: 3px;
+  background: var(--select);
+  color: #ffffff;
+  font: 400 10px/1.3 var(--mono);
+  white-space: nowrap;
+}
+
+.rv-leaving {
+  opacity: 0;
+}
+
+/* 全页固定协同光标层（相对整个页面定位而非相对窗口固定；建造期置顶可见，渲染完成后沉降到背景图层） */
+.rv-hands {
+  position: absolute;
+  inset: 0;
+  z-index: 80;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.rv-hands.is-background {
+  z-index: 0;
+}
+
+.rv-hand {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 16px;
+  height: 16px;
+  color: var(--hand);
+  will-change: transform;
+}
+
+.rv-hand .rv-icon {
+  position: absolute;
+  inset: 0;
+}
+
+.rv-hand svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+  overflow: visible;
+  transform-origin: inherit;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.22));
+  transition: scale 90ms ease-out;
+}
+
+.rv-hand.is-down svg {
+  scale: 0.88;
+}
+
+.rv-tag {
+  position: absolute;
+  top: 13px;
+  left: 12px;
+  padding: 1px 5px 2px;
+  border-radius: 3px;
+  background: var(--hand);
+  color: var(--bg);
+  font: 500 10px/1.3 var(--mono);
+  white-space: nowrap;
+  transform-origin: 0 0;
+  opacity: 0;
+  scale: 0.8;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+  transition: opacity 0.12s ease-out, scale 0.12s ease-out;
+}
+
+.rv-hand.is-down .rv-tag {
+  opacity: 1;
+  scale: 1;
+}
+
+.rv-hand .body {
+  fill: var(--hand);
+  stroke: #ffffff;
+  stroke-width: 1.2px;
+  stroke-linejoin: round;
+  paint-order: stroke;
+}
+
+.rv-hand .rim,
+.rv-hand .ink {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.rv-hand .rim {
+  stroke: #ffffff;
+  stroke-width: 2.6px;
+}
+
+.rv-hand .ink {
+  stroke: var(--hand);
+  stroke-width: 1px;
+}
+
+/* 顶部导航栏向下滚动隐藏、向上滚动显现（对齐 winc.si .bar） */
+.site-nav {
+  transition:
+    translate 0.28s cubic-bezier(0.4, 0, 0.2, 1),
+    background-color 0.25s var(--ease),
+    border-color 0.25s var(--ease),
+    backdrop-filter 0.25s var(--ease);
+}
+
+.site-nav.is-hidden {
+  translate: 0 -100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.is-preparing [data-section] .container {
+    visibility: visible;
+  }
+
+  .vr-splash,
+  .rv-hands,
+  .rv-layer {
+    display: none !important;
+  }
+
+  .site-nav {
+    transition: none;
+  }
+}

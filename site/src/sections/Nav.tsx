@@ -46,14 +46,27 @@ export function GitHubIcon({ size = 16 }: { size?: number }) {
 export function Nav({ themeMode, onCycleTheme, starsText }: NavProps) {
   const { lang, t, setLang } = useLang();
   const [scrolled, setScrolled] = useState(false);
+  const [hidden, setHidden] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 8);
+    let lastY = window.scrollY;
+    const onScroll = () => {
+      const y = window.scrollY;
+      setScrolled(y > 8);
+      if (y <= 80 || menuOpen) {
+        setHidden(false);
+      } else if (y > lastY + 6) {
+        setHidden(true);
+      } else if (y < lastY - 6) {
+        setHidden(false);
+      }
+      lastY = y;
+    };
     onScroll();
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
-  }, []);
+  }, [menuOpen]);
 
   const themeAria =
     themeMode === "light"
@@ -71,7 +84,7 @@ export function Nav({ themeMode, onCycleTheme, starsText }: NavProps) {
   ];
 
   return (
-    <header className={`site-nav${scrolled ? " is-scrolled" : ""}`}>
+    <header className={`site-nav${scrolled ? " is-scrolled" : ""}${hidden ? " is-hidden" : ""}`}>
       <div className="container nav-inner">
         <a href="#top" className="nav-brand">
           <AppIcon size={26} />

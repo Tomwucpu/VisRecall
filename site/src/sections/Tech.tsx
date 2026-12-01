@@ -22,10 +22,13 @@ export function Tech() {
           {t.tech.badges.map((badge, idx) => (
             <div
               key={badge.label}
+              data-frame=""
               className={`tech-badge reveal${visible ? " is-visible" : ""}`}
               style={{ "--reveal-delay": `${idx * 60}ms` } as CSSProperties}
             >
-              <strong className="tech-badge-label">{badge.label}</strong>
+              <strong className="tech-badge-label" data-highlight="sweep">
+                {badge.label}
+              </strong>
               <span className="tech-badge-sub">{badge.sub}</span>
             </div>
           ))}
@@ -33,11 +36,13 @@ export function Tech() {
 
         <div
           className={`tech-diagram-wrap reveal${visible ? " is-visible" : ""}`}
+          data-frame=""
           role="img"
           aria-label={t.tech.diagramAria}
         >
           <svg
             className="tech-diagram-svg"
+            data-draw-svg=""
             viewBox="0 0 1080 268"
             fill="none"
             focusable="false"
@@ -141,6 +146,7 @@ export function Tech() {
             href={REPO_URL}
             target="_blank"
             rel="noopener noreferrer"
+            data-frame=""
             className="action-link-pill"
           >
             <GitHubIcon size={16} />

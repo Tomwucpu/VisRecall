@@ -3,6 +3,7 @@ import type { Lang } from "./i18n";
 import { LangProvider } from "./i18n/LangProvider";
 import { HatchBackground } from "./ink/HatchBackground";
 import { InkFilterDefs } from "./ink/InkFilter";
+import { WincRevealProvider } from "./reveal/WincRevealProvider";
 import { Demo } from "./sections/Demo";
 import { Download } from "./sections/Download";
 import { Faq } from "./sections/Faq";
@@ -26,22 +27,24 @@ export function App({ initialLang }: AppProps = {}) {
 
   return (
     <LangProvider initialLang={initialLang}>
-      <div className="page-shell">
-        <HatchBackground />
-        <InkFilterDefs />
-        <Nav themeMode={mode} onCycleTheme={cycleTheme} starsText={release.starsText} />
-        <main>
-          <Hero release={release} isNonWindows={isNonWindows} />
-          <Flow />
-          <Demo />
-          <Features />
-          <Privacy />
-          <Tech />
-          <Download release={release} isNonWindows={isNonWindows} />
-          <Faq />
-        </main>
-        <Footer />
-      </div>
+      <WincRevealProvider>
+        <div className="page-shell">
+          <HatchBackground />
+          <InkFilterDefs />
+          <Nav themeMode={mode} onCycleTheme={cycleTheme} starsText={release.starsText} />
+          <main>
+            <Hero release={release} isNonWindows={isNonWindows} />
+            <Flow />
+            <Demo />
+            <Features />
+            <Privacy />
+            <Tech />
+            <Download release={release} isNonWindows={isNonWindows} />
+            <Faq />
+          </main>
+          <Footer />
+        </div>
+      </WincRevealProvider>
     </LangProvider>
   );
 }

@@ -15,7 +15,7 @@ export function Faq() {
 
         <div className={`faq-list reveal${visible ? " is-visible" : ""}`}>
           {t.faq.items.map((item) => (
-            <details key={item.q} className="faq-item">
+            <details key={item.q} className="faq-item" data-frame="">
               <summary className="faq-summary">
                 <span>{item.q}</span>
                 <span className="faq-plus" aria-hidden="true" />

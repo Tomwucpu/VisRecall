@@ -25,7 +25,9 @@ export function Demo() {
             <h2 className="section-title">{t.demo.title}</h2>
             <p className="section-lead">{t.demo.subtitle}</p>
           </div>
-          <span className="demo-badge">{t.demo.hint}</span>
+          <span className="demo-badge" data-frame="">
+            {t.demo.hint}
+          </span>
         </div>
 
         <div className={`demo-presets reveal${visible ? " is-visible" : ""}`}>
@@ -37,6 +39,8 @@ export function Demo() {
                 <button
                   key={preset.query}
                   type="button"
+                  data-frame=""
+                  data-slot=""
                   className={`demo-preset-chip${active ? " is-active" : ""}`}
                   aria-pressed={active}
                   onClick={() => selectPreset(preset.query)}
@@ -49,7 +53,7 @@ export function Demo() {
           </div>
         </div>
 
-        <div className={`demo-mock-wrap reveal${visible ? " is-visible" : ""}`}>
+        <div className={`demo-mock-wrap reveal${visible ? " is-visible" : ""}`} data-frame="">
           <MockApp
             mode="interactive"
             query={query}

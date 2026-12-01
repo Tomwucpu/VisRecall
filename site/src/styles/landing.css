@@ -1,6 +1,7 @@
 /* 复用主应用唯一水墨设计令牌 */
 @import "../../../src/styles/tokens.css";
 @import "./ink.css";
+@import "./reveal.css";
 @import "./mock.css";
 @import "./sections.css";
 

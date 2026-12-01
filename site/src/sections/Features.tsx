@@ -19,12 +19,15 @@ export function Features() {
           {t.features.items.map((item, idx) => (
             <article
               key={item.id}
+              data-frame=""
               className={`feature-card${idx < 2 ? " is-wide" : ""} reveal${visible ? " is-visible" : ""}`}
               style={{ "--reveal-delay": `${idx * 60}ms` } as CSSProperties}
             >
               <div className="feature-card-top">
                 <Seal char={item.seal} size={30} variant="outline" className="feature-seal" />
-                <span className="mono-label feature-meta">{item.meta}</span>
+                <span className="mono-label feature-meta" data-highlight="sweep">
+                  {item.meta}
+                </span>
               </div>
               <h3 className="card-title">{item.title}</h3>
               <p className="card-body">{item.desc}</p>

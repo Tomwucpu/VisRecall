@@ -49,6 +49,12 @@
             l = String(langs[0] || "zh").toLowerCase().indexOf("zh") === 0 ? "zh" : "en";
           }
           d.lang = l === "zh" ? "zh-CN" : "en";
+          if (!window.matchMedia || !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+            d.classList.add("is-preparing");
+            setTimeout(function () {
+              d.classList.remove("is-preparing");
+            }, 1200);
+          }
         } catch (e) {}
       })();
     </script>

@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { REPO_URL, type ReleaseDisplayData } from "../github/types";
 import { useLang } from "../i18n";
-import { InkIntro } from "../ink/InkIntro";
-import { shouldPlayIntro, type IntroPhase } from "../ink/introState";
 import { MockApp } from "../mock/MockApp";
 import { useHeroScript } from "../mock/useScript";
+import { useWincHeroReady } from "../reveal/heroReadyContext";
 import { GitHubIcon } from "./Nav";
 
 type HeroProps = {
@@ -14,19 +13,9 @@ type HeroProps = {
 
 export function Hero({ release, isNonWindows }: HeroProps) {
   const { lang, t } = useLang();
-  // 首帧与 SSR 预渲染保持一致（done），避免 hydration #418；客户端挂载后再按会话状态触发开场动画
-  const [introPhase, setIntroPhase] = useState<IntroPhase>("done");
-  const [scriptReady, setScriptReady] = useState(false);
+  const heroReady = useWincHeroReady();
 
-  useEffect(() => {
-    if (shouldPlayIntro()) {
-      setIntroPhase("playing");
-    } else {
-      setScriptReady(true);
-    }
-  }, []);
-
-  const script = useHeroScript(lang, scriptReady && introPhase === "done");
+  const script = useHeroScript(lang, heroReady);
   const [manualQuery, setManualQuery] = useState<string | null>(null);
   const [manualSelectedId, setManualSelectedId] = useState<string | null | undefined>(undefined);
 
@@ -34,57 +23,31 @@ export function Hero({ release, isNonWindows }: HeroProps) {
   const activeSelectedId =
     manualSelectedId !== undefined ? manualSelectedId : script.selectedId;
 
-  const handleIntroComplete = useCallback(() => {
-    setIntroPhase("done");
-    setScriptReady(true);
-  }, []);
-
   const handleInteract = useCallback(() => {
     script.pause();
   }, [script]);
 
-  const titleUnits =
-    lang === "zh" ? Array.from(t.hero.title) : t.hero.title.split(" ");
-
   return (
-    <section
-      id="top"
-      data-section=""
-      className={`hero-section${introPhase === "playing" ? " hero-is-playing" : ""}`}
-    >
-      <InkIntro
-        phase={introPhase}
-        onComplete={handleIntroComplete}
-        skipLabel={t.hero.skip}
-        skipAria={t.hero.skipAria}
+    <section id="top" data-section="" className="hero-section">
+      <img
+        className="vr-splash"
+        src={`${import.meta.env.BASE_URL}app-icon.png`}
+        alt=""
+        aria-hidden="true"
       />
 
       <div className="container hero-container">
         <div className="hero-header-grid">
           <div className="hero-copy">
-            <span className="section-eyebrow hero-copy-reveal">{t.hero.eyebrow}</span>
-            <h1 className="display-title hero-title">
-              {titleUnits.map((unit, idx) => (
-                <span
-                  key={`${lang}-${idx}`}
-                  className="hero-title-unit"
-                  style={
-                    introPhase === "playing"
-                      ? { animationDelay: `${1350 + idx * 42}ms` }
-                      : undefined
-                  }
-                >
-                  {unit}
-                  {lang === "en" && idx < titleUnits.length - 1 ? " " : ""}
-                </span>
-              ))}
-            </h1>
-            <p className="hero-subtitle hero-copy-reveal">{t.hero.subtitle}</p>
+            <span className="section-eyebrow">{t.hero.eyebrow}</span>
+            <h1 className="display-title hero-title">{t.hero.title}</h1>
+            <p className="hero-subtitle">{t.hero.subtitle}</p>
 
-            <div className="hero-cta-row hero-cta-reveal">
+            <div className="hero-cta-row">
               <a
                 href={release.lite.downloadUrl}
                 className="btn btn-primary hero-cta-btn"
+                data-frame=""
                 target={release.isLive ? undefined : "_blank"}
                 rel={release.isLive ? undefined : "noopener noreferrer"}
               >
@@ -105,6 +68,7 @@ export function Hero({ release, isNonWindows }: HeroProps) {
                 target="_blank"
                 rel="noopener noreferrer"
                 className="btn btn-outline hero-cta-btn"
+                data-frame=""
               >
                 <GitHubIcon size={18} />
                 <span className="btn-stack">
@@ -116,9 +80,11 @@ export function Hero({ release, isNonWindows }: HeroProps) {
               </a>
             </div>
 
-            <p className="hero-meta hero-cta-reveal">{t.hero.meta}</p>
+            <p className="hero-meta">{t.hero.meta}</p>
             {isNonWindows && (
-              <p className="hero-platform-note hero-cta-reveal">{t.download.nonWinNotice}</p>
+              <p className="hero-platform-note" data-frame="">
+                {t.download.nonWinNotice}
+              </p>
             )}
           </div>
 
@@ -129,7 +95,7 @@ export function Hero({ release, isNonWindows }: HeroProps) {
           )}
         </div>
 
-        <div className="hero-mock-wrap hero-mock-reveal">
+        <div className="hero-mock-wrap" data-frame="">
           <MockApp
             mode="hero"
             query={activeQuery}

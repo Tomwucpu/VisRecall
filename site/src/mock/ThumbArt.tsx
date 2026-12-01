@@ -8,7 +8,7 @@ type ThumbArtProps = {
 export function ThumbArt({ art }: ThumbArtProps) {
   return (
     <div className={`mock-art mock-art-${art}`}>
-      <svg viewBox="0 0 240 150" preserveAspectRatio="xMidYMid slice" focusable="false">
+      <svg data-draw-svg="" viewBox="0 0 240 150" preserveAspectRatio="xMidYMid slice" focusable="false">
         {renderArt(art)}
       </svg>
     </div>

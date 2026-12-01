@@ -184,7 +184,7 @@ export function MockApp({
       onFocus={onUserInteract}
     >
       {/* 模拟无边框标题栏 */}
-      <div className="mock-titlebar" aria-hidden="true">
+      <div className="mock-titlebar" data-frame="" aria-hidden="true">
         <div className="mock-brand">
           <AppIcon size={18} />
           <span>VisRecall</span>
@@ -198,10 +198,10 @@ export function MockApp({
 
       <div className="mock-workspace">
         {/* 侧栏：严格只放 V0.1 已实现的「全部素材」+ 常用标签 + 存储条 */}
-        <aside className="mock-sidebar">
+        <aside className="mock-sidebar" data-frame="">
           <div className="mock-side-scroll">
             <div className="mock-side-head">{t.demo.library}</div>
-            <div className="mock-side-item is-active" aria-current="page">
+            <div className="mock-side-item is-active" data-frame="" aria-current="page">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
                 <path d="M12 3.6l8.4 4.6L12 12.8 3.6 8.2 12 3.6z" />
                 <path d="M3.6 13L12 17.6 20.4 13" strokeLinecap="round" />
@@ -218,6 +218,7 @@ export function MockApp({
                   <button
                     key={tag.name}
                     type="button"
+                    data-frame=""
                     className={`mock-tag-chip${active ? " is-active" : ""}`}
                     onClick={() => toggleTag(tag.name)}
                     tabIndex={mode === "hero" ? -1 : 0}
@@ -229,7 +230,7 @@ export function MockApp({
               })}
             </div>
           </div>
-          <div className="mock-side-foot">
+          <div className="mock-side-foot" data-frame="">
             <div className="mock-storage-line">
               <span>{t.demo.storageUsed}</span>
               <span>{t.demo.storageCap}</span>
@@ -241,7 +242,7 @@ export function MockApp({
         </aside>
 
         {/* 主栏 */}
-        <div className="mock-main">
+        <div className="mock-main" data-frame="">
           <div className="mock-main-head">
             <div className="mock-crumbs">
               <span>{t.demo.library}</span>
@@ -249,7 +250,7 @@ export function MockApp({
               <strong>{t.demo.allItems}</strong>
             </div>
 
-            <div className="mock-search-bar">
+            <div className="mock-search-bar" data-frame="">
               <svg
                 className="mock-search-ico"
                 width="14"
@@ -352,6 +353,7 @@ export function MockApp({
                         else cardRefs.current.delete(hit.item.id);
                       }}
                       type="button"
+                      data-frame=""
                       className={`mock-card${isSelected ? " is-selected" : ""}${isTopHit ? " is-top-hit" : ""}`}
                       onClick={() => {
                         onUserInteract?.();

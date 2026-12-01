@@ -14,7 +14,13 @@ export function useReveal<T extends HTMLElement = HTMLElement>() {
 
   useEffect(() => {
     const el = ref.current;
-    if (!el || typeof IntersectionObserver === "undefined" || prefersReducedMotion()) {
+    if (
+      !el ||
+      typeof IntersectionObserver === "undefined" ||
+      prefersReducedMotion() ||
+      document.documentElement.dataset.reveal === "active" ||
+      document.documentElement.classList.contains("is-preparing")
+    ) {
       return;
     }
     const rect = el.getBoundingClientRect();

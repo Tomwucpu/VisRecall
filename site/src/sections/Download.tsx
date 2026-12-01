@@ -32,7 +32,7 @@ export function Download({ release, isNonWindows }: DownloadProps) {
   return (
     <section ref={ref} id="download" data-section="" className="section download-section">
       <div className="container">
-        <div className={`download-panel reveal${visible ? " is-visible" : ""}`}>
+        <div className={`download-panel reveal${visible ? " is-visible" : ""}`} data-frame="">
           <div className="download-panel-head">
             <span className="download-panel-eyebrow">
               {t.download.eyebrow} {release.version}
@@ -41,7 +41,7 @@ export function Download({ release, isNonWindows }: DownloadProps) {
           </div>
 
           {isNonWindows && (
-            <p className="download-platform-banner" role="note">
+            <p className="download-platform-banner" data-frame="" role="note">
               {t.download.nonWinNotice}
             </p>
           )}
@@ -52,7 +52,9 @@ export function Download({ release, isNonWindows }: DownloadProps) {
             <div className="download-col">
               <div className="download-col-head">
                 <h3 className="download-col-title">{t.download.liteTitle}</h3>
-                <span className="download-col-tag">{t.download.liteBadge}</span>
+                <span className="download-col-tag" data-highlight="sweep">
+                  {t.download.liteBadge}
+                </span>
               </div>
               <p className="download-col-desc">
                 {release.lite.sizeLabel} · {t.download.liteDesc}
@@ -62,7 +64,9 @@ export function Download({ release, isNonWindows }: DownloadProps) {
             <div className="download-col">
               <div className="download-col-head">
                 <h3 className="download-col-title">{t.download.offlineTitle}</h3>
-                <span className="download-col-tag">{t.download.offlineBadge}</span>
+                <span className="download-col-tag" data-highlight="sweep">
+                  {t.download.offlineBadge}
+                </span>
               </div>
               <p className="download-col-desc">
                 {release.offline.sizeLabel} · {t.download.offlineDesc}
@@ -91,6 +95,8 @@ export function Download({ release, isNonWindows }: DownloadProps) {
           <div className="download-pill-row">
             <a
               href={release.lite.downloadUrl}
+              data-frame=""
+              data-slot=""
               className="dl-pill dl-pill-primary"
               target={release.isLive ? undefined : "_blank"}
               rel={release.isLive ? undefined : "noopener noreferrer"}
@@ -100,6 +106,8 @@ export function Download({ release, isNonWindows }: DownloadProps) {
 
             <a
               href={release.offline.downloadUrl}
+              data-frame=""
+              data-slot=""
               className="dl-pill dl-pill-outline"
               target={release.isLive ? undefined : "_blank"}
               rel={release.isLive ? undefined : "noopener noreferrer"}
@@ -111,13 +119,15 @@ export function Download({ release, isNonWindows }: DownloadProps) {
               href={RELEASES_URL}
               target="_blank"
               rel="noopener noreferrer"
+              data-frame=""
+              data-slot=""
               className="dl-pill dl-pill-outline"
             >
               {t.download.allReleases}
             </a>
           </div>
 
-          <div className="download-verify-bar">
+          <div className="download-verify-bar" data-frame="">
             <div className="download-verify-cmd">
               <span className="download-verify-label">{t.download.verifyTitle}</span>
               <code className="download-verify-code">{verifyCmd}</code>
