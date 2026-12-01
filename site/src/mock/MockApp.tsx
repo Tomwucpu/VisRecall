@@ -7,8 +7,8 @@ import {
   useState,
   type CSSProperties,
 } from "react";
+import { AppIcon } from "../components/AppIcon";
 import { useLang } from "../i18n";
-import { Seal } from "../ink/Seal";
 import { isReducedMotion } from "../ink/introState";
 import { getDemoTags, MOCK_ITEMS } from "./mockData";
 import { matchQuery, type MockSearchHit } from "./matchQuery";
@@ -186,7 +186,7 @@ export function MockApp({
       {/* 模拟无边框标题栏 */}
       <div className="mock-titlebar" aria-hidden="true">
         <div className="mock-brand">
-          <Seal size={18} />
+          <AppIcon size={18} />
           <span>VisRecall</span>
         </div>
         <div className="mock-win-controls">

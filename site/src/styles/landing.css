@@ -168,7 +168,7 @@ html[lang="en"] .section-title {
   line-height: 1.75;
   color: var(--ink-2);
   margin: 0;
-  max-width: 34em;
+  max-width: 40em;
 }
 
 html[lang="en"] .section-lead {

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
+import { AppIcon } from "../components/AppIcon";
 import { REPO_URL } from "../github/types";
 import { useLang } from "../i18n";
-import { Seal } from "../ink/Seal";
 import type { ThemeMode } from "../theme/useTheme";
 
 type NavProps = {
@@ -74,7 +74,7 @@ export function Nav({ themeMode, onCycleTheme, starsText }: NavProps) {
     <header className={`site-nav${scrolled ? " is-scrolled" : ""}`}>
       <div className="container nav-inner">
         <a href="#top" className="nav-brand">
-          <Seal size={26} />
+          <AppIcon size={26} />
           <span className="nav-wordmark">VisRecall</span>
         </a>
 
@@ -122,10 +122,10 @@ export function Nav({ themeMode, onCycleTheme, starsText }: NavProps) {
             target="_blank"
             rel="noopener noreferrer"
             className="nav-github"
-            aria-label={t.nav.githubAria}
+            aria-label={starsText ? `${t.nav.githubAria} (★ ${starsText})` : t.nav.githubAria}
+            title={starsText ? `${t.nav.githubAria} · ★ ${starsText}` : t.nav.githubAria}
           >
             <GitHubIcon size={16} />
-            {starsText && <span className="nav-stars">★ {starsText}</span>}
           </a>
 
           <button

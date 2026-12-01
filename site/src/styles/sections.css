@@ -1,5 +1,11 @@
 /* 落地页各分区版式与细节样式 */
 
+.vr-app-icon {
+  display: block;
+  flex: 0 0 auto;
+  object-fit: contain;
+}
+
 /* ============ Nav ============ */
 .site-nav {
   position: sticky;
@@ -109,17 +115,14 @@
 }
 
 .nav-github {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  width: 34px;
   height: 34px;
-  padding: 0 12px;
-  border-radius: 999px;
+  border-radius: 50%;
   border: 1px solid var(--line);
   background: var(--frame);
-  font-size: 13px;
   color: var(--ink-2);
-  white-space: nowrap;
+  display: grid;
+  place-items: center;
   flex-shrink: 0;
   transition: color 0.16s var(--ease), border-color 0.16s var(--ease);
 }
@@ -127,11 +130,6 @@
 .nav-github:hover {
   color: var(--ink);
   border-color: var(--line-2);
-}
-
-.nav-stars {
-  font-family: var(--mono);
-  font-size: 12px;
 }
 
 .nav-menu-btn {
@@ -206,18 +204,19 @@
 }
 
 .hero-cta-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  align-items: stretch;
   gap: 14px;
+  max-width: 100%;
 }
 
-.hero-stars {
-  font-family: var(--mono);
-  font-size: 12.5px;
-  color: var(--ink-2);
-  padding-left: 6px;
-  border-left: 1px solid var(--line-2);
+.hero-cta-btn {
+  width: 100%;
+  height: 100%;
+  min-height: 58px;
+  white-space: nowrap;
 }
 
 .hero-meta {
@@ -1039,7 +1038,7 @@
     grid-template-columns: 1fr;
   }
 
-  .download-seal {
+  .download-app-icon {
     display: none;
   }
 
@@ -1058,21 +1057,19 @@
     flex-shrink: 0;
   }
 
-  .nav-github {
-    width: 34px;
-    padding: 0;
-    justify-content: center;
-  }
-
-  .nav-stars {
-    display: none;
-  }
-
   .lang-switch {
     padding: 2px 4px;
   }
 
   .lang-btn {
     padding: 3px 5px;
+  }
+
+  .hero-cta-row {
+    display: grid;
+    grid-auto-flow: row;
+    grid-template-columns: 1fr;
+    width: 100%;
+    max-width: 320px;
   }
 }

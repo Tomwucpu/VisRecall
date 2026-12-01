@@ -1,3 +1,4 @@
+import { AppIcon } from "../components/AppIcon";
 import {
   LICENSE_URL,
   NOTICES_URL,
@@ -5,7 +6,6 @@ import {
   REPO_URL,
 } from "../github/types";
 import { useLang } from "../i18n";
-import { Seal } from "../ink/Seal";
 
 export function Footer() {
   const { t } = useLang();
@@ -14,7 +14,7 @@ export function Footer() {
     <footer className="site-footer">
       <div className="container footer-inner">
         <div className="footer-brand">
-          <Seal size={28} />
+          <AppIcon size={28} />
           <div>
             <div className="footer-name">VisRecall</div>
             <div className="footer-tagline">{t.footer.tagline}</div>

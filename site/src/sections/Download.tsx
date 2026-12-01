@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { AppIcon } from "../components/AppIcon";
 import {
   RELEASES_URL,
   VC_REDIST_URL,
@@ -6,7 +7,6 @@ import {
 } from "../github/types";
 import { useReveal } from "../hooks/useReveal";
 import { useLang } from "../i18n";
-import { Seal } from "../ink/Seal";
 
 type DownloadProps = {
   release: ReleaseDisplayData;
@@ -40,7 +40,7 @@ export function Download({ release, isNonWindows }: DownloadProps) {
               <h2 className="section-title">{t.download.title}</h2>
               <p className="section-lead">{t.download.subtitle}</p>
             </div>
-            <Seal size={44} className="download-seal" />
+            <AppIcon size={44} className="download-app-icon" />
           </div>
         </div>
 

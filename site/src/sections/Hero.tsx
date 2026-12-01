@@ -83,7 +83,7 @@ export function Hero({ release, isNonWindows }: HeroProps) {
             <div className="hero-cta-row hero-cta-reveal">
               <a
                 href={release.lite.downloadUrl}
-                className="btn btn-primary"
+                className="btn btn-primary hero-cta-btn"
                 target={release.isLive ? undefined : "_blank"}
                 rel={release.isLive ? undefined : "noopener noreferrer"}
               >
@@ -103,11 +103,15 @@ export function Hero({ release, isNonWindows }: HeroProps) {
                 href={REPO_URL}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="btn btn-outline"
+                className="btn btn-outline hero-cta-btn"
               >
-                <GitHubIcon size={17} />
-                <span>{t.hero.ctaGithub}</span>
-                {release.starsText && <span className="hero-stars">★ {release.starsText}</span>}
+                <GitHubIcon size={18} />
+                <span className="btn-stack">
+                  <span>{t.hero.ctaGithub}</span>
+                  {release.starsText && (
+                    <span className="btn-sub">★ {release.starsText}</span>
+                  )}
+                </span>
               </a>
             </div>
 

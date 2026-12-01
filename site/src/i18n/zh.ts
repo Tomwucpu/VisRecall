@@ -1,6 +1,6 @@
 export const zh = {
   meta: {
-    title: "VisRecall · 过目之物，一句寻回",
+    title: "VisRecall",
     description:
       "更轻、更顺手的本地素材库。截图、图片与文本，一句话找回。OCR 识字、语义向量与全文检索默认全部在本机离线完成。",
   },
