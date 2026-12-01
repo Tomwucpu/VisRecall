@@ -4,11 +4,28 @@
 @import "./mock.css";
 @import "./sections.css";
 
+@font-face {
+  font-family: "Noto Serif SC Sub";
+  src: url("/fonts/noto-serif-sc-sub.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Noto Serif Sub";
+  src: url("/fonts/noto-serif-en-sub.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+
 /* 落地页私有增补令牌（不改动主应用 tokens.css） */
 :root {
   --ink-wash: color-mix(in oklab, var(--ink) 6%, transparent);
   --ink-wash-strong: color-mix(in oklab, var(--ink) 12%, transparent);
   --seal-soft: color-mix(in oklab, var(--seal) 12%, transparent);
+  --paper-grain: url("/textures/paper.webp");
   --section-gap: clamp(88px, 12vh, 156px);
   --container-max: 1200px;
   --gutter: 24px;

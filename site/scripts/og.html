@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1200, initial-scale=1" />
+    <title>VisRecall OG</title>
+    <style>
+      @font-face {
+        font-family: "Noto Serif SC Sub";
+        src: url("../public/fonts/noto-serif-sc-sub.woff2") format("woff2");
+        font-weight: 400 700;
+        font-display: block;
+      }
+      @font-face {
+        font-family: "Noto Serif Sub";
+        src: url("../public/fonts/noto-serif-en-sub.woff2") format("woff2");
+        font-weight: 400 700;
+        font-display: block;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        width: 1200px;
+        height: 630px;
+        overflow: hidden;
+        background: #eceae4;
+        color: #151514;
+        font-family: "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      }
+      .card {
+        position: relative;
+        width: 1200px;
+        height: 630px;
+        padding: 72px 84px 64px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        background-image: url("../public/textures/paper.webp");
+        background-size: 420px 420px;
+      }
+      .wash {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+      }
+      .top {
+        position: relative;
+        z-index: 2;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        font-size: 26px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+      }
+      .seal {
+        width: 48px;
+        height: 48px;
+        transform: rotate(-4deg);
+      }
+      .eyebrow {
+        font-family: "JetBrains Mono", Consolas, monospace;
+        font-size: 16px;
+        letter-spacing: 0.14em;
+        color: #7c7c74;
+      }
+      .body {
+        position: relative;
+        z-index: 2;
+        max-width: 920px;
+      }
+      h1 {
+        margin: 0 0 24px;
+        font-family: "Noto Serif SC Sub", "Noto Serif Sub", "Songti SC", Georgia, serif;
+        font-size: 76px;
+        font-weight: 600;
+        line-height: 1.15;
+        letter-spacing: 0.02em;
+      }
+      body.is-en h1 {
+        font-size: 68px;
+        letter-spacing: -0.015em;
+      }
+      p {
+        margin: 0;
+        font-size: 26px;
+        line-height: 1.6;
+        color: #5c5c56;
+        max-width: 820px;
+      }
+      .foot {
+        position: relative;
+        z-index: 2;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding-top: 24px;
+        border-top: 1px solid rgba(21, 21, 20, 0.14);
+        font-family: "JetBrains Mono", Consolas, monospace;
+        font-size: 17px;
+        color: #5c5c56;
+      }
+      .accent {
+        color: #a84236;
+      }
+      .vertical {
+        position: absolute;
+        right: 78px;
+        top: 168px;
+        writing-mode: vertical-rl;
+        font-family: "Noto Serif SC Sub", "Songti SC", serif;
+        font-size: 20px;
+        letter-spacing: 0.42em;
+        color: #93938b;
+        z-index: 2;
+      }
+      body.is-en .vertical {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <svg class="wash" viewBox="0 0 1200 630" preserveAspectRatio="none">
+        <defs>
+          <filter id="og-wash" x="-20%" y="-20%" width="140%" height="140%">
+            <feTurbulence type="fractalNoise" baseFrequency="0.015" numOctaves="3" seed="7" result="n" />
+            <feDisplacementMap in="SourceGraphic" in2="n" scale="38" />
+          </filter>
+        </defs>
+        <g filter="url(#og-wash)">
+          <ellipse cx="930" cy="240" rx="340" ry="210" fill="#151514" fill-opacity="0.065" />
+          <circle cx="760" cy="390" r="160" fill="#151514" fill-opacity="0.04" />
+        </g>
+      </svg>
+
+      <div class="top">
+        <div class="brand">
+          <img class="seal" src="../public/favicon.svg" alt="" />
+          <span>VisRecall</span>
+        </div>
+        <span class="eyebrow">LOCAL-FIRST VISUAL LIBRARY</span>
+      </div>
+
+      <div class="vertical">一纸收藏，万象可寻</div>
+
+      <div class="body">
+        <h1 id="og-title">过目之物，一句寻回。</h1>
+        <p id="og-sub">更轻、更顺手的本地素材库。截图、图片与文本，一句话找回。</p>
+      </div>
+
+      <div class="foot">
+        <span id="og-meta">Windows 10 / 11 x64 · 离线优先 · Apache-2.0</span>
+        <span class="accent">github.com/Tomwucpu/VisRecall</span>
+      </div>
+    </div>
+    <script>
+      if (location.hash === "#en" || new URLSearchParams(location.search).get("lang") === "en") {
+        document.body.classList.add("is-en");
+        document.documentElement.lang = "en";
+        document.getElementById("og-title").textContent = "Seen once. Found in a sentence.";
+        document.getElementById("og-sub").textContent =
+          "A lighter, local-first library for screenshots, images and text — recall anything in a sentence.";
+        document.getElementById("og-meta").textContent =
+          "Windows 10 / 11 x64 · Local-first · Apache-2.0";
+      }
+    </script>
+  </body>
+</html>

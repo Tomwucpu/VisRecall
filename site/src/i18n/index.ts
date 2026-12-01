@@ -1,4 +1,5 @@
 import { createContext, useContext } from "react";
+import { collectDisplayTextFromMessages } from "./displayText";
 import { zh, type SiteMessages } from "./zh";
 import { en } from "./en";
 
@@ -10,23 +11,7 @@ export const MESSAGES: Record<Lang, SiteMessages> = { zh, en };
 
 /** 收集所有使用衬线展示字体（Display / H2 / 竖排题字 / 印章）的字符，供子集化脚本与单测复用 */
 export function collectDisplayText(lang: Lang): string {
-  const m = MESSAGES[lang];
-  const parts = [
-    m.hero.title,
-    m.hero.vertical,
-    m.flow.title,
-    ...m.flow.steps.map((s) => s.num),
-    m.demo.title,
-    m.features.title,
-    ...m.features.items.map((i) => i.seal),
-    m.privacy.title,
-    m.privacy.vertical,
-    m.tech.title,
-    m.download.title,
-    m.faq.title,
-    "忆",
-  ];
-  return parts.join("");
+  return collectDisplayTextFromMessages(MESSAGES[lang]);
 }
 
 function parseLangParam(search: string): Lang | null {
