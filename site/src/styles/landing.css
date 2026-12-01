@@ -1,5 +1,6 @@
 /* 复用主应用唯一水墨设计令牌 */
 @import "../../../src/styles/tokens.css";
+@import "./ink.css";
 
 /* 落地页私有增补令牌（不改动主应用 tokens.css） */
 :root {
