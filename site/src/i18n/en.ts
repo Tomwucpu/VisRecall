@@ -239,7 +239,7 @@ export const en = {
       },
       {
         q: "Can it search images without the cloud?",
-        a: "Yes — local PP-OCR extracts text inside images and indexes it for full-text and semantic search. Visual attributes like colours or chart types on text-free images require opting in to a cloud vision model.",
+        a: "Basic text-in-image search works offline, but configuring a vision model API is strongly recommended for full image retrieval quality. Without a vision model, local PP-OCR and BGE embeddings only index visible text inside images (alongside source app, capture time and manual tags); they cannot interpret visual scenes, colours or chart structures, making recall on text-sparse or text-free images significantly limited. To unlock VisRecall's full image search capabilities, configure a multimodal model in Settings → Models (OpenAI-compatible, Anthropic, local Ollama or custom REST) and enable image parsing.",
       },
       {
         q: "Where are my files stored?",
