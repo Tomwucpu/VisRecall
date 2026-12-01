@@ -1,4 +1,4 @@
-import { FALLBACK_RELEASE } from "./github/types";
+import { useGithubRelease, useIsNonWindows } from "./github/useGithubRelease";
 import type { Lang } from "./i18n";
 import { LangProvider } from "./i18n/LangProvider";
 import { BrushDivider } from "./ink/BrushDivider";
@@ -21,8 +21,8 @@ type AppProps = {
 
 export function App({ initialLang }: AppProps = {}) {
   const { mode, cycleTheme } = useTheme();
-  const release = FALLBACK_RELEASE;
-  const isNonWindows = false;
+  const release = useGithubRelease();
+  const isNonWindows = useIsNonWindows();
 
   return (
     <LangProvider initialLang={initialLang}>
