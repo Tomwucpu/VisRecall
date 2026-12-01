@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { AppIcon } from "../components/AppIcon";
 import {
   RELEASES_URL,
   VC_REDIST_URL,
@@ -33,218 +32,113 @@ export function Download({ release, isNonWindows }: DownloadProps) {
   return (
     <section ref={ref} id="download" className="section download-section">
       <div className="container">
-        <div className={`download-head reveal${visible ? " is-visible" : ""}`}>
-          <div className="download-head-row">
-            <div>
-              <span className="section-eyebrow">{t.download.eyebrow}</span>
-              <h2 className="section-title">{t.download.title}</h2>
-              <p className="section-lead">{t.download.subtitle}</p>
-            </div>
-            <AppIcon size={44} className="download-app-icon" />
+        <div className={`download-panel reveal${visible ? " is-visible" : ""}`}>
+          <div className="download-panel-head">
+            <span className="download-panel-eyebrow">
+              {t.download.eyebrow} {release.version}
+            </span>
+            <h2 className="download-panel-title">{t.download.title}</h2>
           </div>
-        </div>
 
-        {isNonWindows && (
-          <div className="download-platform-banner" role="note">
-            {t.download.nonWinNotice}
-          </div>
-        )}
+          {isNonWindows && (
+            <p className="download-platform-banner" role="note">
+              {t.download.nonWinNotice}
+            </p>
+          )}
 
-        <div className={`download-cards reveal${visible ? " is-visible" : ""}`}>
-          <article className="download-card is-primary">
-            <div className="download-card-head">
-              <h3 className="card-title">{t.download.liteTitle}</h3>
-              <span className="download-pill is-seal">{t.download.liteBadge}</span>
+          <div className="download-panel-divider" aria-hidden="true" />
+
+          <div className="download-cols">
+            <div className="download-col">
+              <div className="download-col-head">
+                <h3 className="download-col-title">{t.download.liteTitle}</h3>
+                <span className="download-col-tag">{t.download.liteBadge}</span>
+              </div>
+              <p className="download-col-desc">
+                {release.lite.sizeLabel} · {t.download.liteDesc}
+              </p>
             </div>
 
-            <div className="download-stat">
-              <span className="download-stat-size">{release.lite.sizeLabel}</span>
-              <span className="download-stat-ver">{release.version} · Windows x64</span>
+            <div className="download-col">
+              <div className="download-col-head">
+                <h3 className="download-col-title">{t.download.offlineTitle}</h3>
+                <span className="download-col-tag">{t.download.offlineBadge}</span>
+              </div>
+              <p className="download-col-desc">
+                {release.offline.sizeLabel} · {t.download.offlineDesc}
+              </p>
             </div>
 
-            <p className="card-body download-card-desc">{t.download.liteDesc}</p>
-
-            <div className="download-filename" title={release.lite.fileName}>
-              <code>{release.lite.fileName}</code>
-            </div>
-
-            <div className="download-card-action">
-              <a
-                href={release.lite.downloadUrl}
-                className="btn btn-primary download-card-btn"
-                target={release.isLive ? undefined : "_blank"}
-                rel={release.isLive ? undefined : "noopener noreferrer"}
-              >
-                <svg
-                  width="17"
-                  height="17"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M12 4v11m0 0l-4-4m4 4l4-4" />
-                  <path d="M5 19h14" />
-                </svg>
-                <span>{t.download.liteCta}</span>
-              </a>
-            </div>
-          </article>
-
-          <article className="download-card">
-            <div className="download-card-head">
-              <h3 className="card-title">{t.download.offlineTitle}</h3>
-              <span className="download-pill">{t.download.offlineBadge}</span>
-            </div>
-
-            <div className="download-stat">
-              <span className="download-stat-size">{release.offline.sizeLabel}</span>
-              <span className="download-stat-ver">{release.version} · Windows x64</span>
-            </div>
-
-            <p className="card-body download-card-desc">{t.download.offlineDesc}</p>
-
-            <div className="download-filename" title={release.offline.fileName}>
-              <code>{release.offline.fileName}</code>
-            </div>
-
-            <div className="download-card-action">
-              <a
-                href={release.offline.downloadUrl}
-                className="btn btn-outline download-card-btn"
-                target={release.isLive ? undefined : "_blank"}
-                rel={release.isLive ? undefined : "noopener noreferrer"}
-              >
-                <svg
-                  width="17"
-                  height="17"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M12 4v11m0 0l-4-4m4 4l4-4" />
-                  <path d="M5 19h14" />
-                </svg>
-                <span>{t.download.offlineCta}</span>
-              </a>
-            </div>
-          </article>
-        </div>
-
-        <div className={`download-foot reveal${visible ? " is-visible" : ""}`}>
-          <div className="verify-box">
-            <div className="verify-head">
-              <span className="verify-title">
-                <svg
-                  width="15"
-                  height="15"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.7"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M12 3l7 3v6c0 4.5-3 7.8-7 9-4-1.2-7-4.5-7-9V6l7-3z" />
-                  <path d="M9.5 12l1.8 1.8 3.4-3.6" />
-                </svg>
-                <span>{t.download.verifyTitle}</span>
-              </span>
-              <div className="verify-actions">
+            <div className="download-col">
+              <div className="download-col-head">
+                <h3 className="download-col-title">{t.download.envTitle}</h3>
+              </div>
+              <p className="download-col-desc">
+                {t.download.reqPrefix}
                 <a
-                  href={release.sumsUrl}
+                  href={VC_REDIST_URL}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="verify-sums-link"
+                  className="download-col-link"
                 >
-                  <span>{t.download.verifySumsLink}</span>
-                  <svg
-                    width="12"
-                    height="12"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.8"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path d="M7 17L17 7M9 7h8v8" />
-                  </svg>
+                  {t.download.reqLink}
                 </a>
-                <button
-                  type="button"
-                  className={`verify-copy-btn${copied ? " is-copied" : ""}`}
-                  onClick={copyVerifyCmd}
-                >
-                  {copied ? (
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <path d="M5 12.5l4.5 4.5L19 7" />
-                    </svg>
-                  ) : (
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <rect x="9" y="9" width="11" height="11" rx="2" />
-                      <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" />
-                    </svg>
-                  )}
-                  <span>{copied ? t.download.verifyCopied : t.download.verifyCopy}</span>
-                </button>
-              </div>
-            </div>
-            <div className="verify-body">
-              <span className="verify-prompt" aria-hidden="true">
-                PS&gt;
-              </span>
-              <pre className="verify-code">
-                <code>{verifyCmd}</code>
-              </pre>
+                {t.download.reqSuffix}
+              </p>
             </div>
           </div>
 
-          <div className="download-meta-row">
-            <p className="download-req">
-              {t.download.reqPrefix}
-              <a
-                href={VC_REDIST_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-link"
-              >
-                {t.download.reqLink}
-              </a>
-              {t.download.reqSuffix}
-            </p>
+          <div className="download-pill-row">
+            <a
+              href={release.lite.downloadUrl}
+              className="dl-pill dl-pill-primary"
+              target={release.isLive ? undefined : "_blank"}
+              rel={release.isLive ? undefined : "noopener noreferrer"}
+            >
+              {t.download.liteCta}
+            </a>
+
+            <a
+              href={release.offline.downloadUrl}
+              className="dl-pill dl-pill-outline"
+              target={release.isLive ? undefined : "_blank"}
+              rel={release.isLive ? undefined : "noopener noreferrer"}
+            >
+              {t.download.offlineCta}
+            </a>
 
             <a
               href={RELEASES_URL}
               target="_blank"
               rel="noopener noreferrer"
-              className="action-link-pill"
+              className="dl-pill dl-pill-outline"
             >
-              <span>{t.download.allReleases.replace(/\s*→$/, "")}</span>
-              <svg
-                className="action-link-arrow"
-                width="15"
-                height="15"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M5 12h14M13 6l6 6-6 6" />
-              </svg>
+              {t.download.allReleases}
             </a>
+          </div>
+
+          <div className="download-verify-bar">
+            <div className="download-verify-cmd">
+              <span className="download-verify-label">{t.download.verifyTitle}</span>
+              <code className="download-verify-code">{verifyCmd}</code>
+            </div>
+            <div className="download-verify-actions">
+              <a
+                href={release.sumsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="download-verify-link"
+              >
+                {t.download.verifySumsLink}
+              </a>
+              <button
+                type="button"
+                className={`download-verify-copy${copied ? " is-copied" : ""}`}
+                onClick={copyVerifyCmd}
+              >
+                {copied ? t.download.verifyCopied : t.download.verifyCopy}
+              </button>
+            </div>
           </div>
         </div>
       </div>

@@ -14,6 +14,9 @@ export function collectDisplayTextFromMessages(m: SiteMessages): string {
     m.privacy.vertical,
     m.tech.title,
     m.download.title,
+    m.download.liteTitle,
+    m.download.offlineTitle,
+    m.download.envTitle,
     m.faq.title,
     "忆",
   ].join("");
