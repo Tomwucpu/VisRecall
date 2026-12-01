@@ -119,6 +119,8 @@
   background: var(--frame);
   font-size: 13px;
   color: var(--ink-2);
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: color 0.16s var(--ease), border-color 0.16s var(--ease);
 }
 
@@ -1039,5 +1041,38 @@
 
   .download-seal {
     display: none;
+  }
+
+  .nav-inner {
+    gap: 8px;
+  }
+
+  .nav-brand {
+    gap: 8px;
+    font-size: 15px;
+    min-width: 0;
+  }
+
+  .nav-actions {
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .nav-github {
+    width: 34px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .nav-stars {
+    display: none;
+  }
+
+  .lang-switch {
+    padding: 2px 4px;
+  }
+
+  .lang-btn {
+    padding: 3px 5px;
   }
 }

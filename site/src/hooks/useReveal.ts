@@ -7,25 +7,21 @@ function prefersReducedMotion(): boolean {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
-/** 滚动入场钩子：threshold 0.2，支持 reduced-motion 与无 IO 环境即时展示 */
+/** 滚动入场钩子：首帧与 SSR 对齐（避免 hydration 不一致），客户端对视口下方分区启用 threshold 0.2 入场 */
 export function useReveal<T extends HTMLElement = HTMLElement>() {
   const ref = useRef<T | null>(null);
-  const [visible, setVisible] = useState<boolean>(
-    () =>
-      typeof window === "undefined" ||
-      typeof IntersectionObserver === "undefined" ||
-      prefersReducedMotion(),
-  );
+  const [visible, setVisible] = useState<boolean>(true);
 
   useEffect(() => {
-    if (visible) {
-      return;
-    }
     const el = ref.current;
-    if (!el || typeof IntersectionObserver === "undefined") {
-      setVisible(true);
+    if (!el || typeof IntersectionObserver === "undefined" || prefersReducedMotion()) {
       return;
     }
+    const rect = el.getBoundingClientRect();
+    if (rect.top <= window.innerHeight * 0.95) {
+      return;
+    }
+    setVisible(false);
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) {
@@ -33,11 +29,11 @@ export function useReveal<T extends HTMLElement = HTMLElement>() {
           observer.disconnect();
         }
       },
-      { threshold: 0.2 },
+      { threshold: 0.15 },
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, [visible]);
+  }, []);
 
   return { ref, visible };
 }

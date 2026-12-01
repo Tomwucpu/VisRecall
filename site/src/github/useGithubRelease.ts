@@ -150,7 +150,7 @@ export async function fetchGithubRelease(
   }
 
   const starsText =
-    typeof repo?.stargazers_count === "number"
+    typeof repo?.stargazers_count === "number" && repo.stargazers_count > 0
       ? formatStars(repo.stargazers_count)
       : null;
 
@@ -218,9 +218,8 @@ export async function fetchGithubRelease(
 export function useGithubRelease(
   fetcher?: typeof fetch,
 ): ReleaseDisplayData {
-  const [data, setData] = useState<ReleaseDisplayData>(
-    () => readCache() ?? FALLBACK_RELEASE,
-  );
+  // 首帧与 SSR 对齐，挂载后再读 sessionStorage 缓存或发请求，避免 hydration 不一致
+  const [data, setData] = useState<ReleaseDisplayData>(FALLBACK_RELEASE);
 
   useEffect(() => {
     const cached = readCache();

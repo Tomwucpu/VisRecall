@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { REPO_URL, type ReleaseDisplayData } from "../github/types";
 import { useLang } from "../i18n";
 import { InkIntro } from "../ink/InkIntro";
@@ -14,11 +14,19 @@ type HeroProps = {
 
 export function Hero({ release, isNonWindows }: HeroProps) {
   const { lang, t } = useLang();
-  const [introPhase, setIntroPhase] = useState<IntroPhase>(() =>
-    shouldPlayIntro() ? "playing" : "done",
-  );
+  // 首帧与 SSR 预渲染保持一致（done），避免 hydration #418；客户端挂载后再按会话状态触发开场动画
+  const [introPhase, setIntroPhase] = useState<IntroPhase>("done");
+  const [scriptReady, setScriptReady] = useState(false);
 
-  const script = useHeroScript(lang, introPhase === "done");
+  useEffect(() => {
+    if (shouldPlayIntro()) {
+      setIntroPhase("playing");
+    } else {
+      setScriptReady(true);
+    }
+  }, []);
+
+  const script = useHeroScript(lang, scriptReady && introPhase === "done");
   const [manualQuery, setManualQuery] = useState<string | null>(null);
   const [manualSelectedId, setManualSelectedId] = useState<string | null | undefined>(undefined);
 
@@ -28,6 +36,7 @@ export function Hero({ release, isNonWindows }: HeroProps) {
 
   const handleIntroComplete = useCallback(() => {
     setIntroPhase("done");
+    setScriptReady(true);
   }, []);
 
   const handleInteract = useCallback(() => {

@@ -40,11 +40,14 @@ export function applyThemeMode(mode: ThemeMode): void {
 }
 
 export function useTheme() {
-  const [mode, setModeState] = useState<ThemeMode>(() => readStoredTheme());
+  // 首帧与 SSR 对齐为 system（index.html 内联脚本已提前写入 data-theme 防止闪烁）
+  const [mode, setModeState] = useState<ThemeMode>("system");
 
   useEffect(() => {
-    applyThemeMode(mode);
-  }, [mode]);
+    const stored = readStoredTheme();
+    setModeState(stored);
+    applyThemeMode(stored);
+  }, []);
 
   const setMode = useCallback((next: ThemeMode) => {
     setModeState(next);

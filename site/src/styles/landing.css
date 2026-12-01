@@ -54,8 +54,8 @@ body {
   line-height: 1.7;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
-  overflow-x: hidden;
-  transition: background-color 0.4s var(--ease), color 0.3s var(--ease);
+  overflow-x: clip;
+  transition: background-color 0.2s var(--ease), color 0.2s var(--ease);
 }
 
 /* 宣纸纤维纹理叠加层（极轻，不干扰阅读与点击） */

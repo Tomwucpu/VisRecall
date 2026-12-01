@@ -23,15 +23,21 @@ export type ScriptState = {
  */
 export function useHeroScript(lang: Lang, enabled: boolean): ScriptState {
   const targetQuery = SCRIPT_QUERIES[lang];
-  const reduced = isReducedMotion();
+  const [query, setQuery] = useState<string>("");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [paused, setPaused] = useState<boolean>(false);
+  const pausedRef = useRef<boolean>(false);
+  const completedRef = useRef<boolean>(false);
 
-  const [query, setQuery] = useState<string>(() => (reduced ? targetQuery : ""));
-  const [selectedId, setSelectedId] = useState<string | null>(() =>
-    reduced ? TARGET_ITEM_ID : null,
-  );
-  const [paused, setPaused] = useState<boolean>(reduced);
-  const pausedRef = useRef<boolean>(reduced);
-  const completedRef = useRef<boolean>(reduced);
+  useEffect(() => {
+    if (isReducedMotion()) {
+      setQuery(targetQuery);
+      setSelectedId(TARGET_ITEM_ID);
+      setPaused(true);
+      pausedRef.current = true;
+      completedRef.current = true;
+    }
+  }, [targetQuery]);
 
   const pause = useCallback(() => {
     if (!pausedRef.current) {
