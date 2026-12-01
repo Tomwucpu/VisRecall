@@ -4,6 +4,26 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>VisRecall · 过目之物，一句寻回</title>
+    <meta
+      name="description"
+      content="更轻、更顺手的本地素材库。截图、图片与文本，一句话找回。OCR 识字、语义向量与全文检索默认全部在本机离线完成。"
+    />
+    <script>
+      (function () {
+        try {
+          var d = document.documentElement;
+          var t = localStorage.getItem("vr_theme");
+          if (t === "light" || t === "dark") d.setAttribute("data-theme", t);
+          var m = /[?&]lang=(zh|zh-cn|en)\b/i.exec(location.search);
+          var l = m ? (m[1].toLowerCase().indexOf("zh") === 0 ? "zh" : "en") : localStorage.getItem("vr_lang");
+          if (l !== "zh" && l !== "en") {
+            var langs = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || "zh"];
+            l = String(langs[0] || "zh").toLowerCase().indexOf("zh") === 0 ? "zh" : "en";
+          }
+          d.lang = l === "zh" ? "zh-CN" : "en";
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
