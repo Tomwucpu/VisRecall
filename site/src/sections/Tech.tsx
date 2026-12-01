@@ -2,6 +2,7 @@ import type { CSSProperties } from "react";
 import { REPO_URL } from "../github/types";
 import { useReveal } from "../hooks/useReveal";
 import { useLang } from "../i18n";
+import { GitHubIcon } from "./Nav";
 
 export function Tech() {
   const { t } = useLang();
@@ -136,8 +137,28 @@ export function Tech() {
         </div>
 
         <div className="tech-footer">
-          <a href={REPO_URL} target="_blank" rel="noopener noreferrer" className="text-link">
-            {t.tech.cta}
+          <a
+            href={REPO_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="action-link-pill"
+          >
+            <GitHubIcon size={16} />
+            <span>{t.tech.cta.replace(/\s*→$/, "")}</span>
+            <svg
+              className="action-link-arrow"
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M5 12h14M13 6l6 6-6 6" />
+            </svg>
           </a>
         </div>
       </div>
