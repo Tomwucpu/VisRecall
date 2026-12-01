@@ -75,9 +75,9 @@ describe("MockApp", () => {
     expect(screen.queryByText("星标")).not.toBeInTheDocument();
   });
 
-  it("opens detail, shows demo toast on action, and closes on Escape", () => {
+  it("opens detail without OCR overlay boxes, shows demo toast on action, and closes on Escape", () => {
     const onSelectId = vi.fn();
-    render(
+    const { container } = render(
       <LangProvider initialLang="zh">
         <MockApp
           mode="interactive"
@@ -90,6 +90,7 @@ describe("MockApp", () => {
     );
 
     expect(screen.getByText("VR-0142")).toBeInTheDocument();
+    expect(container.querySelector(".mock-ocr-box")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "复制原图" }));
     expect(screen.getByText("演示模式下不可用")).toBeInTheDocument();
 

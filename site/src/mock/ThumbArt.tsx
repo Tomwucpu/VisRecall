@@ -1,31 +1,16 @@
-import type { MockArtKind, OcrBox } from "./mockData";
+import type { MockArtKind } from "./mockData";
 
 type ThumbArtProps = {
   art: MockArtKind;
-  ocrBoxes?: readonly OcrBox[];
-  showHighlights?: boolean;
 };
 
 /** 12 张演示素材的纯 SVG/CSS 矢量缩略图（随明暗主题令牌自动适配） */
-export function ThumbArt({ art, ocrBoxes = [], showHighlights = false }: ThumbArtProps) {
+export function ThumbArt({ art }: ThumbArtProps) {
   return (
     <div className={`mock-art mock-art-${art}`}>
       <svg viewBox="0 0 240 150" preserveAspectRatio="xMidYMid slice" focusable="false">
         {renderArt(art)}
       </svg>
-      {showHighlights &&
-        ocrBoxes.map((box, i) => (
-          <span
-            key={i}
-            className="mock-ocr-box"
-            style={{
-              left: `${box.x}%`,
-              top: `${box.y}%`,
-              width: `${box.w}%`,
-              height: `${box.h}%`,
-            }}
-          />
-        ))}
     </div>
   );
 }

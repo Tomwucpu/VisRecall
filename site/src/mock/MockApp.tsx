@@ -412,11 +412,7 @@ export function MockApp({
             </div>
             <div className="mock-detail-body">
               <div className="mock-detail-preview">
-                <ThumbArt
-                  art={selectedHit.item.art}
-                  ocrBoxes={selectedHit.item.ocrBoxes}
-                  showHighlights={selectedHit.item.ocrBoxes.length > 0}
-                />
+                <ThumbArt art={selectedHit.item.art} />
               </div>
               <h4 className="mock-detail-title">{selectedHit.item[lang].title}</h4>
               <div className="mock-detail-meta">
