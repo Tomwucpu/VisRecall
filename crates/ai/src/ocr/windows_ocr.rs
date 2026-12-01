@@ -11,7 +11,6 @@
 
 use std::sync::OnceLock;
 
-use visrecall_domain::insight::OcrBox;
 use visrecall_domain::providers::OcrOutput;
 use visrecall_domain::AppError;
 use windows::core::HSTRING;
@@ -52,14 +51,11 @@ impl WindowsOcr {
             .and_then(|op| op.join())
             .map_err(|e| AppError::Internal(format!("windows-ocr: recognize: {e}")))?;
 
-        let width = bitmap.PixelWidth().unwrap_or(0) as f32;
-        let height = bitmap.PixelHeight().unwrap_or(0) as f32;
         let lines = result
             .Lines()
             .map_err(|e| AppError::Internal(format!("windows-ocr: lines: {e}")))?;
 
         let mut texts: Vec<String> = Vec::new();
-        let mut boxes: Vec<OcrBox> = Vec::new();
         let count = lines
             .Size()
             .map_err(|e| AppError::Internal(format!("windows-ocr: line count: {e}")))?;
@@ -74,32 +70,6 @@ impl WindowsOcr {
             if !text.trim().is_empty() {
                 texts.push(text);
             }
-            let words = line
-                .Words()
-                .map_err(|e| AppError::Internal(format!("windows-ocr: words: {e}")))?;
-            let word_count = words
-                .Size()
-                .map_err(|e| AppError::Internal(format!("windows-ocr: word count: {e}")))?;
-            for w in 0..word_count {
-                let word = words
-                    .GetAt(w)
-                    .map_err(|e| AppError::Internal(format!("windows-ocr: word {w}: {e}")))?;
-                let rect = word
-                    .BoundingRect()
-                    .map_err(|e| AppError::Internal(format!("windows-ocr: bounding rect: {e}")))?;
-                let word_text = word.Text().unwrap_or_default().to_string();
-                if let Some(obox) = OcrBox::normalized(
-                    word_text,
-                    rect.X,
-                    rect.Y,
-                    rect.Width,
-                    rect.Height,
-                    width,
-                    height,
-                ) {
-                    boxes.push(obox);
-                }
-            }
         }
 
         if texts.is_empty() {
@@ -107,7 +77,6 @@ impl WindowsOcr {
         }
         Ok(OcrOutput {
             text: Some(texts.join("\n")),
-            boxes,
             // Windows OCR 不给置信度：`None` 表示「未知」，而不是「0 = 很差」。
             confidence: None,
         })

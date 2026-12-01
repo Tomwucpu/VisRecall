@@ -7,7 +7,7 @@
 //!   素材置 `pending`（OCR 摘录已占位，UI 显示「待重试」）；
 //! - **revision**：`bump_revision` 与入队 `index` 同事务（design §7.6）。
 
-use visrecall_domain::insight::{Insight, OcrBox, SummarySource};
+use visrecall_domain::insight::{Insight, SummarySource};
 use visrecall_domain::providers::VisionInsight;
 use visrecall_domain::{now_millis, AppError, ItemKind, ItemStatus};
 
@@ -204,14 +204,4 @@ fn copy_model_fields(insight: &mut Insight, other: &Insight) {
     insight.model_provider = other.model_provider.clone();
     insight.model_name = other.model_name.clone();
     insight.confidence = other.confidence;
-}
-
-/// 预览用：把 OCR 框按命中词过滤（供 `app-core` 的解释装配复用）。
-pub fn boxes_matching(insight: &Insight, terms: &[String]) -> Vec<OcrBox> {
-    insight
-        .ocr_boxes
-        .iter()
-        .filter(|obox| terms.iter().any(|term| obox.contains(term)))
-        .cloned()
-        .collect()
 }

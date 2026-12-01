@@ -309,9 +309,6 @@ impl Fixture {
             insight.ocr_text = Some(body.to_string());
             insight.ocr_engine = Some("fake-ocr".into());
             insight.ocr_confidence = Some(0.9);
-            insight.ocr_boxes = vec![visrecall_domain::insight::OcrBox::new(
-                body, 0.1, 0.1, 0.4, 0.05,
-            )];
         }
         self.library.insight_upsert(&insight).unwrap();
 
@@ -418,7 +415,6 @@ fn pure_literal_query_uses_fts_only_and_explains_terms() {
         .terms
         .iter()
         .any(|term| term.contains("发票")));
-    assert!(!hit.explanation.highlight_boxes.is_empty(), "OCR 框应命中");
     assert!(outcome.semantic_used, "有语义文本且模型就绪 → 双通道");
 }
 
@@ -606,21 +602,6 @@ fn ui_filters_only_query_returns_candidates_without_embedding() {
         "解释里要出现命中的状态条件：{:?}",
         hit.explanation.filters
     );
-}
-
-#[test]
-fn explanation_boxes_only_match_terms() {
-    let fixture = Fixture::new();
-    let outcome = fixture.run("金额", 10);
-    let hit = &outcome.hits[0];
-    assert_eq!(hit.item.id, fixture.ids["invoice"]);
-    assert!(!hit.explanation.highlight_boxes.is_empty());
-    for obox in &hit.explanation.highlight_boxes {
-        assert!(
-            hit.explanation.terms.iter().any(|term| obox.contains(term)),
-            "框必须由命中词触发"
-        );
-    }
 }
 
 // --- 迭代 R2：软命中 / 孤词降级 / 应用名不解析（§6 的 G5–G12） ---

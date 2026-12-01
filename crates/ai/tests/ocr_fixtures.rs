@@ -39,7 +39,6 @@ fn ppocr_reads_chinese_dialog_fixture() {
     let output = ocr.recognize(&fixture("zh_dialog.png")).unwrap();
     let text = output.text.clone().unwrap_or_default();
     assert_key_phrases(&text, &["导出文件失败", "请检查磁盘空间", "确定"]);
-    assert!(!output.boxes.is_empty());
     assert!(output.confidence.unwrap() > 0.5);
 }
 
@@ -81,7 +80,6 @@ fn blank_image_is_an_empty_result_not_an_error() {
         .recognize(&fixture("blank.png"))
         .expect("无字图片必须返回 Ok");
     assert!(!output.has_text(), "text={:?}", output.text);
-    assert!(output.boxes.is_empty(), "boxes={:?}", output.boxes);
     assert!(
         output.confidence.is_none(),
         "无文字时置信度必须是 None（0 会误触「置信度低」标注）"
@@ -90,16 +88,10 @@ fn blank_image_is_an_empty_result_not_an_error() {
 
 #[test]
 #[ignore = "needs real model files under models/"]
-fn boxes_are_normalized_and_confidence_in_range() {
+fn confidence_is_in_range() {
     let ocr = ppocr();
     let output = ocr.recognize(&fixture("zh_invoice.png")).unwrap();
-    assert!(!output.boxes.is_empty(), "有文字的素材应返回识别框");
-    for obox in &output.boxes {
-        assert!((0.0..=1.0).contains(&obox.x), "{obox:?}");
-        assert!((0.0..=1.0).contains(&obox.y), "{obox:?}");
-        assert!(obox.w > 0.0 && obox.x + obox.w <= 1.0 + 1e-4, "{obox:?}");
-        assert!(obox.h > 0.0 && obox.y + obox.h <= 1.0 + 1e-4, "{obox:?}");
-    }
+    assert!(output.has_text());
     let confidence = output.confidence.unwrap();
     assert!((0.0..=1.0).contains(&confidence), "{confidence}");
 }

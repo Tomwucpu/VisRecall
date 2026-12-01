@@ -46,7 +46,6 @@ function response(raw: string, ids: string[]): SearchResponse {
         facets: [],
         terms: [raw],
         semantic: false,
-        highlightBoxes: [],
       },
     })),
   };

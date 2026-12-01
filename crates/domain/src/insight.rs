@@ -1,62 +1,6 @@
-//! AI 解析结果（`insights` 表）的领域类型：摘要、结构化属性、OCR 文本与包围盒。
+//! AI 解析结果（`insights` 表）的领域类型：摘要、结构化属性与 OCR 文本。
 
 use serde::{Deserialize, Serialize};
-
-/// OCR 包围盒：归一化到原图宽高的 `[0,1]` 比例，便于前端按百分比定位高亮框。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct OcrBox {
-    pub text: String,
-    pub x: f32,
-    pub y: f32,
-    pub w: f32,
-    pub h: f32,
-}
-
-impl OcrBox {
-    pub fn new(text: impl Into<String>, x: f32, y: f32, w: f32, h: f32) -> Self {
-        Self {
-            text: text.into(),
-            x,
-            y,
-            w,
-            h,
-        }
-    }
-
-    /// 归一化并夹紧到 `[0,1]`；宽高非正时返回 `None`（脏数据不参与高亮）。
-    pub fn normalized(
-        text: impl Into<String>,
-        x: f32,
-        y: f32,
-        w: f32,
-        h: f32,
-        iw: f32,
-        ih: f32,
-    ) -> Option<Self> {
-        if iw <= 0.0 || ih <= 0.0 || w <= 0.0 || h <= 0.0 {
-            return None;
-        }
-        let clamp = |v: f32| v.clamp(0.0, 1.0);
-        let nx = clamp(x / iw);
-        let ny = clamp(y / ih);
-        let nw = clamp(w / iw).min(1.0 - nx);
-        let nh = clamp(h / ih).min(1.0 - ny);
-        if nw <= 0.0 || nh <= 0.0 {
-            return None;
-        }
-        Some(Self {
-            text: text.into(),
-            x: nx,
-            y: ny,
-            w: nw,
-            h: nh,
-        })
-    }
-
-    pub fn contains(&self, needle: &str) -> bool {
-        !needle.is_empty() && self.text.contains(needle)
-    }
-}
 
 /// 摘要来源：决定详情面板的徽标与「是否需要重新解析」。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -314,7 +258,6 @@ pub struct Insight {
     pub ui_type: Option<String>,
     pub entities: Vec<String>,
     pub ocr_text: Option<String>,
-    pub ocr_boxes: Vec<OcrBox>,
     pub ocr_engine: Option<String>,
     pub ocr_confidence: Option<f32>,
     pub latex: Option<String>,
@@ -324,7 +267,7 @@ pub struct Insight {
     pub confidence: Option<f32>,
     pub summary_user_edited: bool,
     pub tags_user_edited: bool,
-    /// 用户手工改过 OCR 文本：重新识别不得覆盖 `ocr_text` / `ocr_boxes`。
+    /// 用户手工改过 OCR 文本：重新识别不得覆盖 `ocr_text`。
     pub ocr_user_edited: bool,
     pub updated_at: i64,
 }
@@ -342,7 +285,6 @@ impl Insight {
             ui_type: None,
             entities: Vec::new(),
             ocr_text: None,
-            ocr_boxes: Vec::new(),
             ocr_engine: None,
             ocr_confidence: None,
             latex: None,
@@ -373,23 +315,6 @@ impl Insight {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn ocr_box_normalizes_and_clamps() {
-        let b = OcrBox::normalized("确定", 50.0, 25.0, 100.0, 50.0, 200.0, 100.0).unwrap();
-        assert!((b.x - 0.25).abs() < 1e-6);
-        assert!((b.y - 0.25).abs() < 1e-6);
-        assert!((b.w - 0.5).abs() < 1e-6);
-        assert!((b.h - 0.5).abs() < 1e-6);
-
-        // 越界收缩到图内
-        let b = OcrBox::normalized("越界", 190.0, 90.0, 100.0, 100.0, 200.0, 100.0).unwrap();
-        assert!((b.w - 0.05).abs() < 1e-6);
-        assert!((b.h - 0.1).abs() < 1e-6);
-        assert!(b.x + b.w <= 1.0 + 1e-6);
-
-        assert!(OcrBox::normalized("空", 0.0, 0.0, 0.0, 10.0, 200.0, 100.0).is_none());
-    }
 
     #[test]
     fn summary_source_roundtrips() {
@@ -429,13 +354,5 @@ mod tests {
         assert!(!insight.has_ocr_text());
         assert!(!insight.low_ocr_confidence(), "无文字不应触发低置信标注");
         assert_eq!(insight.summary_source, SummarySource::None);
-    }
-
-    #[test]
-    fn ocr_box_contains_matches_substring() {
-        let b = OcrBox::new("导出 PDF", 0.0, 0.0, 0.1, 0.1);
-        assert!(b.contains("导出"));
-        assert!(!b.contains("导入"));
-        assert!(!b.contains(""));
     }
 }

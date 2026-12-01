@@ -35,7 +35,6 @@ const commands = vi.hoisted(() => {
     extras: {
       summary: null as string | null,
       summarySource: "none",
-      ocrBoxes: [] as ItemDetail["extras"]["ocrBoxes"],
       bodyText: null as string | null,
       bodyTextTruncated: false,
       bodyTextEditable: false,
@@ -71,7 +70,7 @@ test("shows reference provenance and opens the original without copying it", asy
       width: 800, height: 600, charCount: null, note: "", thumbUrl: null,
     },
     extras: {
-      summary: null, summarySource: "none", ocrBoxes: [], bodyText: null,
+      summary: null, summarySource: "none", bodyText: null,
       bodyTextTruncated: false, bodyTextEditable: false, ocrText: null,
       ocrTextTruncated: false, originalUrl: null, tags: [],
       reference: {
@@ -105,7 +104,6 @@ const item: ItemCardData = {
 const baseExtras: ItemDetail["extras"] = {
   summary: null,
   summarySource: "none",
-  ocrBoxes: [],
   bodyText: null,
   bodyTextTruncated: false,
   bodyTextEditable: false,
@@ -374,7 +372,6 @@ test("removes a tag through tag_detach without editing the local array", async (
     extras: {
       summary: null,
       summarySource: "none",
-      ocrBoxes: [],
       bodyText: null,
       bodyTextTruncated: false,
       bodyTextEditable: false,

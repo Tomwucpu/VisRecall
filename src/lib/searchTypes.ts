@@ -4,14 +4,13 @@
 import type {
   ExplanationDto,
   ItemDto,
-  OcrBoxDto,
   ParsedQueryDto,
   ProbeOutcomeDto,
   SearchHitDto,
   SearchResponseDto,
 } from "./bindings";
 
-export type { ExplanationDto, OcrBoxDto, ParsedQueryDto, ProbeOutcomeDto };
+export type { ExplanationDto, ParsedQueryDto, ProbeOutcomeDto };
 
 /** 一条命中：素材 DTO + 分数 + 解释。 */
 export type SearchHit = SearchHitDto;

@@ -24,10 +24,6 @@ const commands = vi.hoisted(() => ({
     extras: {
       summary: "一张橙色发票截图，金额 1280 元" as string | null,
       summarySource: "vlm",
-      ocrBoxes: [
-        { text: "发票号码 00329181", x: 0.1, y: 0.2, w: 0.3, h: 0.05 },
-        { text: "金额 1280.00", x: 0.1, y: 0.3, w: 0.2, h: 0.05 },
-      ],
       bodyText: null as string | null,
       originalUrl: "visrecall://original/abc123" as string | null,
       tags: [] as { id: string; name: string; auto: boolean; hue: string | null; itemCount: number }[],
@@ -65,18 +61,9 @@ test("renders the real summary with its source badge and enables copy", async ()
   expect(screen.getByRole("button", { name: "复制" })).toBeEnabled();
 });
 
-test("opens the overlay with OCR highlight boxes", async () => {
+test("opening the original from the thumbnail shows the image without OCR boxes", async () => {
   renderPanel(<DetailPanel item={item} onClose={() => {}} />);
-  const button = await screen.findByText(/在图中查看 2 处文字/);
-  fireEvent.click(button);
-  const overlay = await screen.findByRole("dialog", { name: "查看原图" });
-  expect(overlay.querySelectorAll(".ocr-box")).toHaveLength(2);
-});
-
-test("opening the original from the thumbnail does not highlight OCR text", async () => {
-  renderPanel(<DetailPanel item={item} onClose={() => {}} />);
-  // 等详情（含两个 OCR 框）到位，再走「查看原图」入口。
-  await screen.findByText(/在图中查看 2 处文字/);
+  expect(await screen.findByText("一张橙色发票截图，金额 1280 元")).toBeInTheDocument();
 
   fireEvent.click(screen.getByLabelText("查看原图"));
 
@@ -84,18 +71,17 @@ test("opening the original from the thumbnail does not highlight OCR text", asyn
   expect(overlay.querySelectorAll(".ocr-box")).toHaveLength(0);
 });
 
-test("no boxes means no highlight action and no overlay boxes", async () => {
+test("unparsed summary shows placeholder and thumbnail still opens overlay", async () => {
   const original = commands.getItemExt.getMockImplementation();
   commands.getItemExt.mockImplementationOnce(async (id: string) => {
     const base = await original!(id);
     return {
       ...base,
-      extras: { ...base.extras, ocrBoxes: [], summary: null, summarySource: "none" },
+      extras: { ...base.extras, summary: null, summarySource: "none" },
     };
   });
   renderPanel(<DetailPanel item={item} onClose={() => {}} />);
   expect(await screen.findByText(/待解析/)).toBeInTheDocument();
-  expect(screen.queryByText(/在图中查看/)).not.toBeInTheDocument();
   fireEvent.click(screen.getByLabelText("查看原图"));
   const overlay = await screen.findByRole("dialog", { name: "查看原图" });
   expect(overlay.querySelectorAll(".ocr-box")).toHaveLength(0);

@@ -22,7 +22,7 @@ pub use drop::DropContent;
 pub use error::AppError;
 pub use geometry::{PhysicalPoint, PhysicalRect};
 pub use ids::new_item_id;
-pub use insight::{ChartType, ContentType, Insight, OcrBox, PrimaryColor, SummarySource, UiType};
+pub use insight::{ChartType, ContentType, Insight, PrimaryColor, SummarySource, UiType};
 pub use item::{Item, ItemKind, ItemStatus, NewItem};
 pub use providers::{
     EmbeddingProvider, OcrOutput, OcrProvider, TextInsight, TextProvider, VectorIndex,

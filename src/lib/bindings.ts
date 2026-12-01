@@ -136,8 +136,6 @@ export type DetailExtrasDto_Deserialize = {
 	summary?: string | null,
 	/**  摘要来源：`vlm` / `ocr` / `extractive` / `user` / `none`。 */
 	summarySource: string,
-	/**  OCR 归一化包围盒（图片素材；无文字为空）。 */
-	ocrBoxes: OcrBoxDto[],
 	/**  文本素材的原文（前 20000 字符，超出部分已截断）。 */
 	bodyText?: string | null,
 	/**  原文是否被截断；为真时前端禁止编辑，避免把半截文本写回文件。 */
@@ -160,8 +158,6 @@ export type DetailExtrasDto_Serialize = {
 	summary: string | null,
 	/**  摘要来源：`vlm` / `ocr` / `extractive` / `user` / `none`。 */
 	summarySource: string,
-	/**  OCR 归一化包围盒（图片素材；无文字为空）。 */
-	ocrBoxes: OcrBoxDto[],
 	/**  文本素材的原文（前 20000 字符，超出部分已截断）。 */
 	bodyText: string | null,
 	/**  原文是否被截断；为真时前端禁止编辑，避免把半截文本写回文件。 */
@@ -212,7 +208,6 @@ export type ExplanationDto = {
 	facets: string[],
 	terms: string[],
 	semantic: boolean,
-	highlightBoxes: OcrBoxDto[],
 };
 
 export type FileSelectionDto = FileSelectionDto_Serialize | FileSelectionDto_Deserialize;
@@ -490,15 +485,6 @@ export type ModelEntryInputDto_Serialize = {
 	protocol: string,
 	protocolId: string,
 	apiKey: string | null,
-};
-
-/**  一个 OCR 包围盒（归一化到 `[0,1]`，前端按百分比定位）。 */
-export type OcrBoxDto = {
-	text: string,
-	x: number | null,
-	y: number | null,
-	w: number | null,
-	h: number | null,
 };
 
 /**  孤儿文件与缺失缩略图统计。 */

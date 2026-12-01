@@ -37,6 +37,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
         10,
         include_str!("../migrations/0010_unified_cloud_parse_policy.sql"),
     ),
+    (11, include_str!("../migrations/0011_drop_ocr_boxes.sql")),
 ];
 
 const MIGRATIONS_TABLE: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (\n  version INTEGER PRIMARY KEY,\n  applied_at INTEGER NOT NULL\n)";

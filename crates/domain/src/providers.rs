@@ -6,15 +6,12 @@
 use async_trait::async_trait;
 
 use crate::error::AppError;
-use crate::insight::OcrBox;
 
 /// OCR 识别结果。**空文本是正常结果**（无字图片），不是错误。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct OcrOutput {
     /// 按阅读序拼接的全文（行间 `\n`）；无文字时为 `None`。
     pub text: Option<String>,
-    /// 归一化包围盒（`[0,1]`），无文字时为空。
-    pub boxes: Vec<OcrBox>,
     /// 逐框平均置信度；无文字时为 `None`（**不是 0**：0 会误触「置信度低」标注）。
     pub confidence: Option<f32>,
 }
@@ -27,11 +24,6 @@ impl OcrOutput {
 
     pub fn has_text(&self) -> bool {
         self.text.as_deref().is_some_and(|t| !t.trim().is_empty())
-    }
-
-    /// 逐框文本（行级），供高亮映射与解释使用。
-    pub fn box_texts(&self) -> impl Iterator<Item = &str> {
-        self.boxes.iter().map(|b| b.text.as_str())
     }
 }
 

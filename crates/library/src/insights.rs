@@ -4,11 +4,11 @@
 //! 摘要/属性列，`index` handler 只补占位摘要——三条路径都基于 [`Insight`] 整行读取后
 //! 合并再 upsert，避免把彼此的字段覆盖成 NULL（design §6.1）。
 //!
-//! `entities_json` / `ocr_boxes_json` 是 JSON 文本列：反序列化失败记 `warn` 并当作空，
+//! `entities_json` 是 JSON 文本列：反序列化失败记 `warn` 并当作空，
 //! 一条坏解析结果不该让整条素材读不出来。
 
 use rusqlite::{params, OptionalExtension, Row, Transaction};
-use visrecall_domain::insight::{OcrBox, SummarySource};
+use visrecall_domain::insight::SummarySource;
 use visrecall_domain::{now_millis, AppError, Insight, ItemKind};
 
 use crate::db::{db_error, Library};
@@ -20,7 +20,7 @@ pub const MAX_SUMMARY_CHARS: usize = 2_000;
 pub const MAX_OCR_CHARS: usize = 20_000;
 
 const COLUMNS: &str = "item_id, summary, summary_source, content_type, primary_color, chart_type, \
-                       ui_type, entities_json, ocr_text, ocr_boxes_json, ocr_engine, ocr_confidence, \
+                       ui_type, entities_json, ocr_text, ocr_engine, ocr_confidence, \
                        latex, has_formula, model_provider, model_name, confidence, \
                        summary_user_edited, tags_user_edited, updated_at, ocr_user_edited";
 
@@ -28,16 +28,14 @@ const COLUMNS: &str = "item_id, summary, summary_source, content_type, primary_c
 pub fn insight_upsert_tx(tx: &Transaction<'_>, insight: &Insight) -> Result<(), AppError> {
     let entities_json = serde_json::to_string(&insight.entities)
         .map_err(|e| AppError::Internal(format!("serialize entities: {e}")))?;
-    let boxes_json = serde_json::to_string(&insight.ocr_boxes)
-        .map_err(|e| AppError::Internal(format!("serialize ocr boxes: {e}")))?;
 
     tx.execute(
         "INSERT INTO insights
            (item_id, summary, summary_source, content_type, primary_color, chart_type, ui_type,
-            entities_json, ocr_text, ocr_boxes_json, ocr_engine, ocr_confidence, latex, has_formula,
+            entities_json, ocr_text, ocr_engine, ocr_confidence, latex, has_formula,
             model_provider, model_name, confidence, summary_user_edited, tags_user_edited, updated_at,
             ocr_user_edited)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
          ON CONFLICT(item_id) DO UPDATE SET
            summary = excluded.summary,
            summary_source = excluded.summary_source,
@@ -47,7 +45,6 @@ pub fn insight_upsert_tx(tx: &Transaction<'_>, insight: &Insight) -> Result<(), 
            ui_type = excluded.ui_type,
            entities_json = excluded.entities_json,
            ocr_text = excluded.ocr_text,
-           ocr_boxes_json = excluded.ocr_boxes_json,
            ocr_engine = excluded.ocr_engine,
            ocr_confidence = excluded.ocr_confidence,
            latex = excluded.latex,
@@ -69,7 +66,6 @@ pub fn insight_upsert_tx(tx: &Transaction<'_>, insight: &Insight) -> Result<(), 
             insight.ui_type,
             entities_json,
             insight.ocr_text,
-            boxes_json,
             insight.ocr_engine,
             insight.ocr_confidence,
             insight.latex,
@@ -123,8 +119,8 @@ impl Library {
 
     /// 保存用户编辑的 OCR 文本。
     ///
-    /// 只改 `ocr_text` 与保护位 `ocr_user_edited`，保留 `ocr_boxes` 与识别元数据
-    /// （没有坐标来源，不重算文字框）。空文本视为清空。成功后触发元数据钩子重新索引。
+    /// 只改 `ocr_text` 与保护位 `ocr_user_edited`，保留识别元数据。空文本视为清空。
+    /// 成功后触发元数据钩子重新索引。
     pub fn set_ocr_text(&self, id: &str, text: &str) -> Result<(), AppError> {
         let item = self.get_item(id)?.ok_or(AppError::NotFound)?;
         if item.kind != ItemKind::Image {
@@ -138,7 +134,7 @@ impl Library {
             )));
         }
 
-        // 列级写入：只碰 ocr_text / 保护位 / 时间，文字框与识别元数据原样保留。
+        // 列级写入：只碰 ocr_text / 保护位 / 时间，识别元数据原样保留。
         {
             let conn = self.conn()?;
             conn.execute(
@@ -227,8 +223,6 @@ impl Library {
 fn row_to_insight(row: &Row<'_>) -> rusqlite::Result<Insight> {
     let summary_source: String = row.get(2)?;
     let entities_json: Option<String> = row.get(7)?;
-    let boxes_json: Option<String> = row.get(9)?;
-
     Ok(Insight {
         item_id: row.get(0)?,
         summary: row.get(1)?,
@@ -239,18 +233,17 @@ fn row_to_insight(row: &Row<'_>) -> rusqlite::Result<Insight> {
         ui_type: row.get(6)?,
         entities: parse_entities(entities_json.as_deref()),
         ocr_text: row.get(8)?,
-        ocr_boxes: parse_boxes(boxes_json.as_deref()),
-        ocr_engine: row.get(10)?,
-        ocr_confidence: row.get(11)?,
-        latex: row.get(12)?,
-        has_formula: row.get::<_, i64>(13)? != 0,
-        model_provider: row.get(14)?,
-        model_name: row.get(15)?,
-        confidence: row.get(16)?,
-        summary_user_edited: row.get::<_, i64>(17)? != 0,
-        tags_user_edited: row.get::<_, i64>(18)? != 0,
-        updated_at: row.get(19)?,
-        ocr_user_edited: row.get::<_, i64>(20)? != 0,
+        ocr_engine: row.get(9)?,
+        ocr_confidence: row.get(10)?,
+        latex: row.get(11)?,
+        has_formula: row.get::<_, i64>(12)? != 0,
+        model_provider: row.get(13)?,
+        model_name: row.get(14)?,
+        confidence: row.get(15)?,
+        summary_user_edited: row.get::<_, i64>(16)? != 0,
+        tags_user_edited: row.get::<_, i64>(17)? != 0,
+        updated_at: row.get(18)?,
+        ocr_user_edited: row.get::<_, i64>(19)? != 0,
     })
 }
 
@@ -267,24 +260,10 @@ fn parse_entities(raw: Option<&str>) -> Vec<String> {
     }
 }
 
-fn parse_boxes(raw: Option<&str>) -> Vec<OcrBox> {
-    let Some(raw) = raw.filter(|s| !s.is_empty()) else {
-        return Vec::new();
-    };
-    match serde_json::from_str::<Vec<OcrBox>>(raw) {
-        Ok(boxes) => boxes,
-        Err(err) => {
-            tracing::warn!(%err, "insights.ocr_boxes_json is not valid json");
-            Vec::new()
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::db::Library;
-    use visrecall_domain::insight::OcrBox;
 
     fn temp_library() -> (tempfile::TempDir, Library) {
         let dir = tempfile::tempdir().unwrap();
@@ -320,7 +299,6 @@ mod tests {
         insight.chart_type = Some("funnel".into());
         insight.entities = vec!["VisRecall".into()];
         insight.ocr_text = Some("转化率 42%".into());
-        insight.ocr_boxes = vec![OcrBox::new("转化率", 0.1, 0.2, 0.3, 0.04)];
         insight.ocr_engine = Some("ppocr-mobile".into());
         insight.ocr_confidence = Some(0.92);
         insight.has_formula = true;
@@ -368,15 +346,14 @@ mod tests {
         {
             let conn = lib.conn().unwrap();
             conn.execute(
-                "INSERT INTO insights (item_id, entities_json, ocr_boxes_json, updated_at)
-                 VALUES (?1, 'not json', '[{', 0)",
+                "INSERT INTO insights (item_id, entities_json, updated_at)
+                 VALUES (?1, 'not json', 0)",
                 [&id],
             )
             .unwrap();
         }
         let loaded = lib.insight_get(&id).unwrap().unwrap();
         assert!(loaded.entities.is_empty());
-        assert!(loaded.ocr_boxes.is_empty());
     }
 
     #[test]

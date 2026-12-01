@@ -7,7 +7,6 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use async_trait::async_trait;
-use visrecall_domain::insight::OcrBox;
 use visrecall_domain::providers::{
     EmbeddingProvider, OcrOutput, OcrProvider, TextInsight, TextProvider, VisionInsight,
     VisionProvider,
@@ -52,14 +51,13 @@ impl FakeOcr {
             calls: AtomicUsize::new(0),
             output: Mutex::new(OcrOutput {
                 text: Some(text.to_string()),
-                boxes: vec![OcrBox::new(text, 0.1, 0.1, 0.3, 0.05)],
                 confidence: Some(0.95),
             }),
             fail: Mutex::new(None),
         }
     }
 
-    /// 无字图片：`text`/`boxes`/`confidence` 全空（正常结果，不是错误）。
+    /// 无字图片：`text`/`confidence` 全空（正常结果，不是错误）。
     pub fn empty() -> Self {
         Self {
             calls: AtomicUsize::new(0),

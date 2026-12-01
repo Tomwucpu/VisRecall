@@ -1,8 +1,8 @@
 //! `ocr` handler（stage 一前半，仅图片）：PP-OCR → Windows 兜底 → 写 `insights.ocr_*`。
 //!
 //! 三条分支（design §6.1）：
-//! 1. 有文字 → 写 `ocr_text`/`ocr_boxes`/`ocr_engine`/`ocr_confidence`；
-//! 2. **无文字（正常结果）** → `ocr_text`/`boxes`/`ocr_confidence` 落 NULL/空，引擎记实际跑的那个；
+//! 1. 有文字 → 写 `ocr_text`/`ocr_engine`/`ocr_confidence`；
+//! 2. **无文字（正常结果）** → `ocr_text`/`ocr_confidence` 落 NULL，引擎记实际跑的那个；
 //! 3. 两级引擎都失败 → 只建 insights 行（无 ocr 字段），索引照常（原文为空）。
 //!
 //! 三种分支都继续入队 `index`：无字图片依然要靠 VLM 摘要与结构化属性参与检索。
@@ -54,18 +54,13 @@ impl JobHandler for OcrHandler {
             .unwrap_or_else(|| Insight::empty(&item.id, now));
 
         let bytes = read_original_bytes(ctx.library, &item)?;
-        // 用户手工改过 OCR 文本：只更新引擎/时间，不覆盖文本与文字框（P2-R16）。
+        // 用户手工改过 OCR 文本：只更新引擎/时间，不覆盖文本（P2-R16）。
         let user_edited = insight.ocr_user_edited;
         match ctx.deps.ocr.recognize_with_engine(&bytes) {
             Ok((output, engine)) => {
                 if !user_edited {
-                    // 无文字时全部落 None/空：**不是 0**，否则会误触「OCR 置信度低」（0.6 阈值）
+                    // 无文字时全部落 None：**不是 0**，否则会误触「OCR 置信度低」（0.6 阈值）
                     insight.ocr_text = output.text.filter(|text| !text.trim().is_empty());
-                    insight.ocr_boxes = if insight.ocr_text.is_some() {
-                        output.boxes
-                    } else {
-                        Vec::new()
-                    };
                     insight.ocr_confidence = if insight.ocr_text.is_some() {
                         output.confidence
                     } else {
@@ -83,7 +78,6 @@ impl JobHandler for OcrHandler {
                 );
                 if !user_edited {
                     insight.ocr_text = None;
-                    insight.ocr_boxes = Vec::new();
                     insight.ocr_confidence = None;
                 }
                 insight.ocr_engine = None;

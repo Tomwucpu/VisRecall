@@ -15,7 +15,6 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
-use visrecall_domain::insight::OcrBox;
 use visrecall_domain::providers::{EmbeddingProvider, VectorIndex};
 use visrecall_domain::search::{Explanation, ItemFilters, ParsedQuery, ScoredItem};
 use visrecall_domain::{now_millis, AppError, Insight, Item};
@@ -287,7 +286,6 @@ fn run_once(
                 && !parsed.has_hard_filters()
                 && !parsed.has_facets()
                 && filters_in.is_empty(),
-            highlight_boxes: highlight_boxes(insight, &terms),
         };
         hits.push(ScoredItem {
             item: item.clone(),
@@ -401,19 +399,6 @@ fn matched_terms(
         .collect()
 }
 
-/// OCR 框高亮：命中词与框文本的包含匹配（失败退化空 → 前端只做文字高亮）。
-fn highlight_boxes(insight: Option<&Insight>, terms: &[String]) -> Vec<OcrBox> {
-    let Some(insight) = insight else {
-        return Vec::new();
-    };
-    insight
-        .ocr_boxes
-        .iter()
-        .filter(|obox| terms.iter().any(|term| obox.contains(term)))
-        .cloned()
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -446,20 +431,5 @@ mod tests {
         let map = snippet_terms(&hits);
         assert_eq!(map.get(&1).unwrap().len(), 2);
         assert!(map.get(&2).unwrap().is_empty());
-    }
-
-    #[test]
-    fn highlight_boxes_matches_only_containing_terms() {
-        let insight = Insight {
-            ocr_boxes: vec![
-                OcrBox::new("发票号码", 0.0, 0.0, 0.1, 0.1),
-                OcrBox::new("金额", 0.0, 0.2, 0.1, 0.1),
-            ],
-            ..Insight::empty("x", 0)
-        };
-        let boxes = highlight_boxes(Some(&insight), &["发票".to_string()]);
-        assert_eq!(boxes.len(), 1);
-        assert_eq!(boxes[0].text, "发票号码");
-        assert!(highlight_boxes(None, &["发票".to_string()]).is_empty());
     }
 }

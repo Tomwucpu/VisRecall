@@ -5,7 +5,6 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::insight::OcrBox;
 use crate::item::{Item, ItemKind, ItemStatus};
 
 /// 分词器版本（写入 `settings['fts.tokenizer_version']`，与依赖版本同步维护）。
@@ -220,8 +219,6 @@ pub struct Explanation {
     pub terms: Vec<String>,
     /// 仅语义命中（无 FTS 命中、无硬条件、无软命中）。
     pub semantic: bool,
-    /// OCR 命中词对应的归一化框（可能为空：无 OCR 或未命中）。
-    pub highlight_boxes: Vec<OcrBox>,
 }
 
 /// 一条带分数与解释的搜索结果。

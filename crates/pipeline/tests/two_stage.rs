@@ -315,7 +315,6 @@ fn image_without_text_keeps_summary_null_and_is_still_indexed() {
     let insight = harness.library.insight_get(&item).unwrap().unwrap();
     // OCR 空结果：NULL 而不是 0/空串
     assert!(insight.ocr_text.is_none());
-    assert!(insight.ocr_boxes.is_empty());
     assert!(insight.ocr_confidence.is_none(), "无文字不得写 0");
     assert!(!insight.low_ocr_confidence(), "无文字不得触发「置信度低」");
     // VLM 完成后摘要来自 VLM（不是占位）
@@ -939,6 +938,5 @@ fn ocr_does_not_overwrite_user_edited_text_or_boxes() {
 
     let insight = harness.library.insight_get(&item).unwrap().unwrap();
     assert_eq!(insight.ocr_text.as_deref(), Some("我自己改的文字"));
-    assert!(insight.ocr_boxes.is_empty(), "文字框不被重新识别覆盖");
     assert!(insight.ocr_user_edited);
 }

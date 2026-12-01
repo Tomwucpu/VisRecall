@@ -16,7 +16,6 @@ const baseExplanation = {
   facets: [],
   terms: [],
   semantic: false,
-  highlightBoxes: [],
 };
 
 test("explains hard filters, soft facets and literal hits separately", () => {
@@ -25,13 +24,10 @@ test("explains hard filters, soft facets and literal hits separately", () => {
 
   rerender(
     <ExplainBar
-      explanation={{ ...baseExplanation, terms: ["发票"], highlightBoxes: [
-        { text: "发票号码", x: 0.1, y: 0.2, w: 0.3, h: 0.05 },
-      ] }}
+      explanation={{ ...baseExplanation, terms: ["发票"] }}
     />,
   );
   expect(screen.getByText("命中文字：发票")).toBeInTheDocument();
-  expect(screen.getByText("1 处文字高亮")).toBeInTheDocument();
 
   // 软命中单独一行，且不混进 filters
   rerender(

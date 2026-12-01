@@ -502,9 +502,8 @@
   box-shadow: var(--shadow-lg);
 }
 
-/* 大图覆盖层把 <img> 包在 .preview-stage 里（OCR 高亮层与图片同框），选择器必须
-   跟着嵌套结构走：否则原图按固有尺寸渲染，被 overflow:hidden 裁成左上角一块。
-   .preview-stage 会收缩到缩放后的图片尺寸，高亮框因此仍与图片对齐。 */
+/* 大图覆盖层把 <img> 包在 .preview-stage 里，选择器必须跟着嵌套结构走：
+   否则原图按固有尺寸渲染，被 overflow:hidden 裁成左上角一块。 */
 .preview-stage img {
   display: block;
   max-width: 100cqw;

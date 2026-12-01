@@ -205,10 +205,6 @@
   color: var(--seal);
 }
 
-.explain-boxes {
-  color: var(--ink-3);
-}
-
 .d-source-badge {
   margin-right: auto;
   padding: 1px 6px;
@@ -218,33 +214,11 @@
   font-size: 10px;
 }
 
-.d-highlight-btn {
-  margin-top: 6px;
-}
-
 .preview-stage {
   position: relative;
   display: inline-block;
   max-width: 100%;
   line-height: 0;
-}
-
-.ocr-overlay {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-
-.ocr-box {
-  position: absolute;
-  border: 1px solid rgba(168, 66, 54, 0.65);
-  background: rgba(168, 66, 54, 0.12);
-  border-radius: 2px;
-}
-
-.ocr-box.is-hit {
-  border-width: 2px;
-  background: rgba(168, 66, 54, 0.22);
 }
 
 .tag-pill.is-active {
@@ -264,7 +238,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  margin: 0 0 10px;
+  margin: 0px 0 10px;
 }
 
 .filter-bar-label {

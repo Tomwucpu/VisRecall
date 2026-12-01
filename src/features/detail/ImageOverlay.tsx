@@ -7,10 +7,6 @@ type Props = {
   thumbUrl: string | null;
   title: string;
   kind: string;
-  /** OCR 包围盒（归一化 0–1）：在原图上叠加高亮框（P3-R08）。 */
-  boxes?: { text: string; x: number; y: number; w: number; h: number }[];
-  /** 只高亮命中的词（搜索态传入 explanation.terms）；为空则高亮全部框。 */
-  terms?: string[];
   onClose: () => void;
 };
 
@@ -26,8 +22,6 @@ export function ImageOverlay({
   thumbUrl,
   title,
   kind,
-  boxes = [],
-  terms = [],
   onClose,
 }: Props) {
   const innerRef = useRef<HTMLDivElement>(null);
@@ -43,11 +37,6 @@ export function ImageOverlay({
     : originalUrl === null
       ? "缩略图"
       : "原图文件缺失 · 缩略图";
-
-  // 命中词高亮：`terms` 为空（非搜索态）时全部框都算命中，不做区分
-  const matched = (box: { text: string }) =>
-    terms.length === 0 || terms.some((term) => box.text.includes(term));
-  const visibleBoxes = terms.length === 0 ? boxes : boxes.filter(matched);
 
   useEffect(() => {
     innerRef.current?.focus();
@@ -86,24 +75,6 @@ export function ImageOverlay({
                   }
                 }}
               />
-              {/* 高亮层只在真原图上叠：缩略图尺寸与坐标不一致，画上去会错位 */}
-              {showingOriginal && visibleBoxes.length > 0 && (
-                <div className="ocr-overlay" aria-hidden="true">
-                  {visibleBoxes.map((box, index) => (
-                    <span
-                      key={`${box.x}-${box.y}-${index}`}
-                      className={`ocr-box${matched(box) ? " is-hit" : ""}`}
-                      title={box.text}
-                      style={{
-                        left: `${box.x * 100}%`,
-                        top: `${box.y * 100}%`,
-                        width: `${box.w * 100}%`,
-                        height: `${box.h * 100}%`,
-                      }}
-                    />
-                  ))}
-                </div>
-              )}
             </div>
           ) : (
             <span className="thumb-fallback">{kindLabel(kind)}</span>

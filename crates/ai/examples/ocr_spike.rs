@@ -93,9 +93,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     empty += 1;
                 }
                 println!(
-                    "{:>6}ms  boxes={:<3} conf={:<5} {:<28} {}",
+                    "{:>6}ms  conf={:<5} {:<28} {}",
                     elapsed.as_millis(),
-                    output.boxes.len(),
                     conf,
                     file_stem(path),
                     preview(&text, 70)

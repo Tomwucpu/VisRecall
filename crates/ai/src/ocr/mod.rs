@@ -132,7 +132,6 @@ mod tests {
         let (out, engine) = chain.recognize_with_engine(&[]).expect("空输入不应报错");
         assert_eq!(engine, WINDOWS_OCR_ID);
         assert!(!out.has_text());
-        assert!(out.boxes.is_empty());
         assert!(out.confidence.is_none());
     }
 }

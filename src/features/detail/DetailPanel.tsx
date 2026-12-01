@@ -56,9 +56,6 @@ function saveStateMeta(state: SaveState, dirty: boolean): string {
 
 type SaveState = "idle" | "saving" | "saved" | "error";
 
-/** `null` 关闭；`plain` 只看原图；`boxes` 额外叠加 OCR 文字高亮。 */
-type OverlayMode = "plain" | "boxes" | null;
-
 /** 摘要来源 → 徽标文案（与后端 `summary_source` 的取值一一对应）。 */
 const SUMMARY_SOURCE_LABEL: Record<string, string> = {
   vlm: "VLM",
@@ -96,7 +93,7 @@ export function DetailPanel({ item, onClose, onRename }: Props) {
   const [noteFocused, setNoteFocused] = useState(false);
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const [tagDraft, setTagDraft] = useState<string | null>(null);
-  const [overlayMode, setOverlayMode] = useState<OverlayMode>(null);
+  const [overlayOpen, setOverlayOpen] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [reparseBusy, setReparseBusy] = useState(false);
   const [referenceBusy, setReferenceBusy] = useState(false);
@@ -130,7 +127,7 @@ export function DetailPanel({ item, onClose, onRename }: Props) {
     setNoteFocused(false);
     setSaveState("idle");
     setTagDraft(null);
-    setOverlayMode(null);
+    setOverlayOpen(false);
     setConfirmOpen(false);
     setReparseBusy(false);
     setReferenceBusy(false);
@@ -357,16 +354,6 @@ export function DetailPanel({ item, onClose, onRename }: Props) {
   const tags: TagChip[] = extras?.tags ?? [];
   const summary = extras?.summary ?? null;
   const summarySource = extras?.summarySource ?? "none";
-  // 生成的 DTO 把 f32 映射成 `number | null`：这里统一成数字并丢掉零尺寸的脏框
-  const ocrBoxes = (extras?.ocrBoxes ?? [])
-    .map((box) => ({
-      text: box.text,
-      x: box.x ?? 0,
-      y: box.y ?? 0,
-      w: box.w ?? 0,
-      h: box.h ?? 0,
-    }))
-    .filter((box) => box.w > 0 && box.h > 0);
   const bodyText = extras?.bodyText ?? null;
   const reference = extras?.reference ?? null;
   // `get_item_ext` 返回的是逻辑协议 URL，必须转成 WebView 能加载的地址，
@@ -445,7 +432,7 @@ export function DetailPanel({ item, onClose, onRename }: Props) {
             <button
               type="button"
               className="d-thumb"
-              onClick={() => setOverlayMode("plain")}
+              onClick={() => setOverlayOpen(true)}
               aria-label="查看原图"
               title="查看原图"
             >
@@ -578,16 +565,6 @@ export function DetailPanel({ item, onClose, onRename }: Props) {
                   </div>
                 )}
               </div>
-            )}
-            {ocrBoxes.length > 0 && (
-              <button
-                type="button"
-                className="mini-btn d-highlight-btn"
-                onClick={() => setOverlayMode("boxes")}
-                title="在原图上标出识别到的文字"
-              >
-                在图中查看 {ocrBoxes.length} 处文字
-              </button>
             )}
           </section>
 
@@ -773,11 +750,6 @@ export function DetailPanel({ item, onClose, onRename }: Props) {
               ) : (
                 <p className={ocrValue.length === 0 ? "d-stub" : "d-summary d-ocr-text"}>
                   {ocrValue.length === 0 ? "未识别到文字" : ocrValue}
-                </p>
-              )}
-              {ocrEditable && (
-                <p className="d-edit-hint">
-                  手工修改后，原图文字框仍按上次识别结果标注。
                 </p>
               )}
               {ocrTruncated && (
@@ -980,15 +952,13 @@ export function DetailPanel({ item, onClose, onRename }: Props) {
         </div>
       </div>
 
-      {overlayMode !== null && (
+      {overlayOpen && (
         <ImageOverlay
           originalUrl={originalUrl}
           thumbUrl={item.thumbUrl}
           title={title}
           kind={item.kind}
-          // 只有「在图中查看 N 处文字」这个入口才叠加 OCR 高亮框。
-          boxes={overlayMode === "boxes" ? ocrBoxes : []}
-          onClose={() => setOverlayMode(null)}
+          onClose={() => setOverlayOpen(false)}
         />
       )}
 

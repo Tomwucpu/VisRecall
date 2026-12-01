@@ -4,7 +4,7 @@ use std::fs;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use visrecall_domain::insight::{OcrBox, SummarySource};
+use visrecall_domain::insight::SummarySource;
 use visrecall_domain::item::{ItemKind, NewItem};
 use visrecall_domain::{AppError, Insight};
 use visrecall_library::insights::{MAX_OCR_CHARS, MAX_SUMMARY_CHARS};
@@ -132,12 +132,11 @@ fn summary_on_missing_item_is_not_found() {
 }
 
 #[test]
-fn ocr_write_keeps_boxes_and_sets_flag() {
+fn ocr_write_keeps_metadata_and_sets_flag() {
     let (_dir, lib) = library();
     let id = image_item(&lib, 1);
     let existing = Insight {
         ocr_text: Some("识别错的文字".into()),
-        ocr_boxes: vec![OcrBox::new("识别错的文字", 0.1, 0.1, 0.2, 0.05)],
         ocr_engine: Some("test-ocr".into()),
         ocr_confidence: Some(0.92),
         ..Insight::empty(id.as_str(), 0)
@@ -148,8 +147,6 @@ fn ocr_write_keeps_boxes_and_sets_flag() {
 
     let insight = lib.insight_get(&id).unwrap().unwrap();
     assert_eq!(insight.ocr_text.as_deref(), Some("改对的文字"));
-    assert_eq!(insight.ocr_boxes.len(), 1, "文字框保留，不重算");
-    assert_eq!(insight.ocr_boxes[0].text, "识别错的文字");
     assert_eq!(insight.ocr_engine.as_deref(), Some("test-ocr"));
     assert!(insight.ocr_user_edited);
 }
@@ -298,12 +295,11 @@ fn empty_body_clears_the_file() {
 }
 
 #[test]
-fn empty_ocr_clears_the_text_but_keeps_boxes() {
+fn empty_ocr_clears_the_text() {
     let (_dir, lib) = library();
     let id = image_item(&lib, 1);
     let existing = Insight {
         ocr_text: Some("旧文字".into()),
-        ocr_boxes: vec![OcrBox::new("旧文字", 0.1, 0.1, 0.2, 0.05)],
         ..Insight::empty(id.as_str(), 0)
     };
     lib.insight_upsert(&existing).unwrap();
@@ -312,7 +308,6 @@ fn empty_ocr_clears_the_text_but_keeps_boxes() {
 
     let insight = lib.insight_get(&id).unwrap().unwrap();
     assert_eq!(insight.ocr_text.as_deref(), Some(""));
-    assert_eq!(insight.ocr_boxes.len(), 1, "清空文本不动文字框");
 }
 
 #[test]

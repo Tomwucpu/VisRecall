@@ -15,7 +15,6 @@ use std::sync::Mutex;
 use image::{imageops::FilterType, RgbImage};
 use ort::session::Session;
 use ort::value::Tensor;
-use visrecall_domain::insight::OcrBox;
 use visrecall_domain::providers::{OcrOutput, OcrProvider};
 use visrecall_domain::AppError;
 
@@ -130,7 +129,7 @@ impl PpocrOcr {
                 confidence: conf,
             });
         }
-        Ok(assemble(recognized, img.as_ref()))
+        Ok(assemble(recognized))
     }
 
     /// det：返回原图坐标系下的候选框。
@@ -426,12 +425,11 @@ fn decode_index(index: usize, keys: &[String]) -> Option<String> {
     }
 }
 
-/// 按 y-x 阅读序拼装：行内空格连接、行间换行；boxes 同步按阅读序排列。
-fn assemble(boxes: Vec<RecognizedBox>, img: &RgbImage) -> OcrOutput {
+/// 按 y-x 阅读序拼装：行内空格连接、行间换行，并计算平均置信度。
+fn assemble(boxes: Vec<RecognizedBox>) -> OcrOutput {
     if boxes.is_empty() {
         return OcrOutput::empty();
     }
-    let (iw, ih) = img.dimensions();
     let mut sorted = boxes;
     sorted.sort_by(|a, b| {
         a.rect
@@ -464,7 +462,8 @@ fn assemble(boxes: Vec<RecognizedBox>, img: &RgbImage) -> OcrOutput {
     }
 
     let mut text_lines: Vec<String> = Vec::with_capacity(lines.len());
-    let mut ordered: Vec<usize> = Vec::with_capacity(sorted.len());
+    let mut conf_sum = 0f32;
+    let mut conf_count = 0usize;
     for line in &mut lines {
         line.sort_by(|&a, &b| {
             sorted[a]
@@ -480,36 +479,20 @@ fn assemble(boxes: Vec<RecognizedBox>, img: &RgbImage) -> OcrOutput {
             .join(" ");
         if !joined.trim().is_empty() {
             text_lines.push(joined);
-            ordered.extend(line.iter().copied());
+            for &i in line.iter() {
+                conf_sum += sorted[i].confidence;
+                conf_count += 1;
+            }
         }
     }
-    if ordered.is_empty() {
+    if conf_count == 0 {
         return OcrOutput::empty();
     }
 
-    let mut out_boxes = Vec::with_capacity(ordered.len());
-    let mut conf_sum = 0f32;
-    for &i in &ordered {
-        let b = &sorted[i];
-        if let Some(obox) = OcrBox::normalized(
-            b.text.clone(),
-            b.rect.x0,
-            b.rect.y0,
-            b.rect.width(),
-            b.rect.height(),
-            iw as f32,
-            ih as f32,
-        ) {
-            out_boxes.push(obox);
-        }
-        conf_sum += b.confidence;
-    }
-
     #[allow(clippy::cast_precision_loss)]
-    let confidence = conf_sum / ordered.len() as f32;
+    let confidence = conf_sum / conf_count as f32;
     OcrOutput {
         text: Some(text_lines.join("\n")),
-        boxes: out_boxes,
         confidence: Some(confidence.clamp(0.0, 1.0)),
     }
 }
@@ -624,7 +607,6 @@ mod tests {
 
     #[test]
     fn assemble_groups_boxes_into_lines() {
-        let img = RgbImage::new(100, 100);
         let boxes = vec![
             RecognizedBox {
                 rect: Rect {
@@ -657,19 +639,16 @@ mod tests {
                 confidence: 0.7,
             },
         ];
-        let out = assemble(boxes, &img);
+        let out = assemble(boxes);
         assert_eq!(out.text.as_deref(), Some("hello world\nsecond"));
-        assert_eq!(out.boxes.len(), 3);
-        assert_eq!(out.boxes[0].text, "hello");
         let conf = out.confidence.unwrap();
         assert!((conf - 0.8).abs() < 1e-6);
     }
 
     #[test]
     fn assemble_empty_is_empty_output() {
-        let out = assemble(Vec::new(), &RgbImage::new(10, 10));
+        let out = assemble(Vec::new());
         assert!(!out.has_text());
-        assert!(out.boxes.is_empty());
         assert!(
             out.confidence.is_none(),
             "无文字时置信度必须是 None 而不是 0"

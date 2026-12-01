@@ -23,7 +23,6 @@ export function ExplainBar({ explanation, semanticReady = true }: Props) {
   const facets = explanation.facets ?? [];
   const sentence = hitSourceSentence(source, explanation.terms, facets);
   const filters = explanation.filters;
-  const highlightCount = explanation.highlightBoxes.length;
 
   return (
     <div className={`explain-bar is-${source}`} role="note">
@@ -44,11 +43,6 @@ export function ExplainBar({ explanation, semanticReady = true }: Props) {
               {facet}
             </span>
           ))}
-        </span>
-      )}
-      {highlightCount > 0 && (
-        <span className="explain-boxes" title="原图上会高亮这些文字">
-          {highlightCount} 处文字高亮
         </span>
       )}
       {source === "semantic" && !semanticReady && (

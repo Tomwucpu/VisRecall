@@ -117,29 +117,6 @@ fn dto_with_preview(library: &Library, item: visrecall_domain::Item) -> ItemDto 
 
 // ----- 阶段 03：检索相关 DTO（design §5.2） -----
 
-/// 一个 OCR 包围盒（归一化到 `[0,1]`，前端按百分比定位）。
-#[derive(Debug, Clone, PartialEq, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct OcrBoxDto {
-    pub text: String,
-    pub x: f32,
-    pub y: f32,
-    pub w: f32,
-    pub h: f32,
-}
-
-impl From<visrecall_domain::OcrBox> for OcrBoxDto {
-    fn from(obox: visrecall_domain::OcrBox) -> Self {
-        Self {
-            text: obox.text,
-            x: obox.x,
-            y: obox.y,
-            w: obox.w,
-            h: obox.h,
-        }
-    }
-}
-
 /// 时间范围（毫秒，左闭右开）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -247,7 +224,6 @@ pub struct ExplanationDto {
     pub facets: Vec<String>,
     pub terms: Vec<String>,
     pub semantic: bool,
-    pub highlight_boxes: Vec<OcrBoxDto>,
 }
 
 /// 一条检索结果。
@@ -473,8 +449,6 @@ pub struct DetailExtrasDto {
     pub summary: Option<String>,
     /// 摘要来源：`vlm` / `ocr` / `extractive` / `user` / `none`。
     pub summary_source: String,
-    /// OCR 归一化包围盒（图片素材；无文字为空）。
-    pub ocr_boxes: Vec<OcrBoxDto>,
     /// 文本素材的原文（前 20000 字符，超出部分已截断）。
     pub body_text: Option<String>,
     /// 原文是否被截断；为真时前端禁止编辑，避免把半截文本写回文件。
@@ -516,12 +490,6 @@ impl From<visrecall_app_core::ItemDetail> for ItemDetailDto {
             extras: DetailExtrasDto {
                 summary: detail.extras.summary,
                 summary_source: detail.extras.summary_source,
-                ocr_boxes: detail
-                    .extras
-                    .ocr_boxes
-                    .into_iter()
-                    .map(OcrBoxDto::from)
-                    .collect(),
                 body_text: detail.extras.body_text,
                 body_text_truncated: detail.extras.body_text_truncated,
                 body_text_editable: detail.extras.body_text_editable,
@@ -1127,12 +1095,6 @@ pub async fn search_items(
                     facets: hit.explanation.facets,
                     terms: hit.explanation.terms,
                     semantic: hit.explanation.semantic,
-                    highlight_boxes: hit
-                        .explanation
-                        .highlight_boxes
-                        .into_iter()
-                        .map(OcrBoxDto::from)
-                        .collect(),
                 },
             })
             .collect();
@@ -1772,7 +1734,6 @@ mod tests {
             extras: visrecall_app_core::DetailExtras {
                 summary: None,
                 summary_source: "none".into(),
-                ocr_boxes: vec![],
                 body_text: Some("abc".into()),
                 body_text_truncated: false,
                 body_text_editable: true,
@@ -1786,7 +1747,6 @@ mod tests {
         let json = serde_json::to_value(ItemDetailDto::from(detail)).unwrap();
         assert_eq!(json["extras"]["bodyText"], "abc");
         assert_eq!(json["extras"]["summarySource"], "none");
-        assert!(json["extras"]["ocrBoxes"].is_array());
         assert!(json["extras"]["originalUrl"].is_null());
         assert!(json["extras"]["tags"].is_array());
         // 编辑相关字段的 camelCase 与默认值（前端据此决定是否给编辑入口）。
