@@ -1,4 +1,4 @@
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 
 export default defineConfig({
@@ -8,9 +8,9 @@ export default defineConfig({
     strictPort: true,
     watch: {
       // 只监听前端源码。target/ 是 cargo 产物（含数百个 rustdoc HTML），
-      // crates/ 与 docs/ 也不参与前端构建；它们进 watcher 会拖慢启动并
-      // 在 cargo 编译时触发无用的事件。
-      ignored: ["**/target/**", "**/crates/**", "**/docs/**"],
+      // crates/、docs/ 与 site/ 也不参与主应用前端构建；它们进 watcher 会拖慢启动并
+      // 触发无用的事件。
+      ignored: ["**/target/**", "**/crates/**", "**/docs/**", "**/site/**"],
     },
   },
   optimizeDeps: {
@@ -24,5 +24,6 @@ export default defineConfig({
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],
     globals: true,
+    exclude: [...configDefaults.exclude, "site/**"],
   },
 });

@@ -10,7 +10,9 @@
     "lint": "eslint .",
     "test": "vitest run",
     "tauri": "tauri",
-    "release:build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1"
+    "release:build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1",
+    "site:dev": "pnpm --filter visrecall-site dev",
+    "site:build": "pnpm --filter visrecall-site build"
   },
   "dependencies": {
     "@tanstack/react-query": "^5",

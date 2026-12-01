@@ -5,7 +5,7 @@ import reactRefresh from "eslint-plugin-react-refresh";
 import globals from "globals";
 
 export default tseslint.config(
-  { ignores: ["dist", "target", "src-tauri/gen", "src/lib/bindings.ts"] },
+  { ignores: ["dist", "target", "src-tauri/gen", "src/lib/bindings.ts", "site/dist", "site/.font-cache"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
