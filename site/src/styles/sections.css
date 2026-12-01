@@ -20,8 +20,8 @@
 }
 
 .site-nav.is-scrolled {
-  background-color: color-mix(in oklab, var(--frame) 86%, transparent);
-  backdrop-filter: blur(12px);
+  background-color: color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter: saturate(1.4) blur(14px);
   border-bottom-color: var(--line);
 }
 
@@ -166,7 +166,7 @@
 /* ============ Hero ============ */
 .hero-section {
   position: relative;
-  padding: clamp(44px, 7vh, 88px) 0 0;
+  padding: clamp(44px, 7vh, 88px) 0 var(--section-gap);
   overflow: visible;
 }
 
@@ -243,17 +243,13 @@
 }
 
 .hero-mock-wrap {
-  margin: clamp(42px, 6vh, 68px) auto -92px;
+  margin: clamp(42px, 6vh, 68px) auto 0;
   max-width: 1040px;
   position: relative;
   z-index: 4;
 }
 
 /* ============ Flow ============ */
-.flow-section {
-  padding-top: calc(var(--section-gap) + 72px);
-}
-
 .section-head {
   margin-bottom: 44px;
   max-width: 680px;
@@ -416,26 +412,8 @@
   grid-column: span 3;
 }
 
-.feature-card::after {
-  content: "";
-  position: absolute;
-  top: -40px;
-  left: -40px;
-  width: 180px;
-  height: 180px;
-  border-radius: 50%;
-  background: radial-gradient(circle, var(--ink-wash) 0%, transparent 70%);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.35s var(--ease);
-}
-
 .feature-card:hover {
   border-color: var(--line-2);
-}
-
-.feature-card:hover::after {
-  opacity: 1;
 }
 
 .feature-card:hover .feature-seal {
@@ -720,17 +698,17 @@
 
 /* ============ Download (Dark Ink Slab) ============ */
 .download-panel {
-  --dl-bg: #151514;
-  --dl-ink: #f7f6f1;
-  --dl-ink-2: rgba(247, 246, 241, 0.66);
-  --dl-ink-3: rgba(247, 246, 241, 0.44);
+  --dl-bg: #161614;
+  --dl-ink: #f2efe6;
+  --dl-ink-2: rgba(242, 239, 230, 0.68);
+  --dl-ink-3: rgba(242, 239, 230, 0.48);
   --dl-line: rgba(255, 255, 255, 0.11);
   --dl-line-strong: rgba(255, 255, 255, 0.24);
   --dl-pill-bg: #f4f3ee;
-  --dl-pill-ink: #151514;
+  --dl-pill-ink: #161614;
   background: var(--dl-bg);
   color: var(--dl-ink);
-  border-radius: 22px;
+  border-radius: 24px;
   padding: clamp(32px, 5vw, 54px) clamp(26px, 5vw, 56px);
   border: 1px solid rgba(255, 255, 255, 0.06);
   box-shadow: var(--shadow-app);
@@ -738,14 +716,14 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .download-panel {
-    --dl-bg: #1b1b19;
-    border-color: rgba(255, 255, 255, 0.11);
+    --dl-bg: #111111;
+    border-color: var(--line);
   }
 }
 
 [data-theme="dark"] .download-panel {
-  --dl-bg: #1b1b19;
-  border-color: rgba(255, 255, 255, 0.11);
+  --dl-bg: #111111;
+  border-color: var(--line);
 }
 
 .download-panel-head {
@@ -1025,8 +1003,7 @@
 
 /* ============ Footer ============ */
 .site-footer {
-  border-top: 1px solid var(--line);
-  padding: 44px 0 56px;
+  padding: calc(44px + var(--inset) * 0.4) 0 56px;
 }
 
 .footer-inner {
@@ -1120,10 +1097,6 @@
 
   .hero-mock-wrap {
     margin: 34px auto 0;
-  }
-
-  .flow-section {
-    padding-top: var(--section-gap);
   }
 
   .privacy-points {

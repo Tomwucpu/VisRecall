@@ -34,7 +34,7 @@ export function Flow() {
   const { ref, visible } = useReveal<HTMLElement>();
 
   return (
-    <section ref={ref} className="section flow-section">
+    <section ref={ref} data-section="" className="section flow-section">
       <div className="container">
         <div className={`section-head reveal${visible ? " is-visible" : ""}`}>
           <span className="section-eyebrow">{t.flow.eyebrow}</span>

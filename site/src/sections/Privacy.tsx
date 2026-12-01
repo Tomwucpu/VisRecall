@@ -1,15 +1,12 @@
 import { useReveal } from "../hooks/useReveal";
 import { useLang } from "../i18n";
-import { InkWash } from "../ink/InkFilter";
 
 export function Privacy() {
   const { t } = useLang();
   const { ref, visible } = useReveal<HTMLElement>();
 
   return (
-    <section ref={ref} id="privacy" className="section privacy-section">
-      <InkWash className="privacy-ink-wash" />
-
+    <section ref={ref} id="privacy" data-section="" className="section privacy-section">
       <div className="container privacy-grid">
         {t.privacy.vertical && (
           <div className="privacy-inscription" aria-hidden="true">

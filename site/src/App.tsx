@@ -1,7 +1,7 @@
 import { useGithubRelease, useIsNonWindows } from "./github/useGithubRelease";
 import type { Lang } from "./i18n";
 import { LangProvider } from "./i18n/LangProvider";
-import { BrushDivider } from "./ink/BrushDivider";
+import { HatchBackground } from "./ink/HatchBackground";
 import { InkFilterDefs } from "./ink/InkFilter";
 import { Demo } from "./sections/Demo";
 import { Download } from "./sections/Download";
@@ -26,25 +26,22 @@ export function App({ initialLang }: AppProps = {}) {
 
   return (
     <LangProvider initialLang={initialLang}>
-      <InkFilterDefs />
-      <Nav themeMode={mode} onCycleTheme={cycleTheme} starsText={release.starsText} />
-      <main>
-        <Hero release={release} isNonWindows={isNonWindows} />
-        <Flow />
-        <BrushDivider />
-        <Demo />
-        <BrushDivider />
-        <Features />
-        <BrushDivider />
-        <Privacy />
-        <BrushDivider />
-        <Tech />
-        <BrushDivider />
-        <Download release={release} isNonWindows={isNonWindows} />
-        <BrushDivider />
-        <Faq />
-      </main>
-      <Footer />
+      <div className="page-shell">
+        <HatchBackground />
+        <InkFilterDefs />
+        <Nav themeMode={mode} onCycleTheme={cycleTheme} starsText={release.starsText} />
+        <main>
+          <Hero release={release} isNonWindows={isNonWindows} />
+          <Flow />
+          <Demo />
+          <Features />
+          <Privacy />
+          <Tech />
+          <Download release={release} isNonWindows={isNonWindows} />
+          <Faq />
+        </main>
+        <Footer />
+      </div>
     </LangProvider>
   );
 }

@@ -17,7 +17,7 @@ export function Demo() {
   };
 
   return (
-    <section ref={ref} id="demo" className="section demo-section">
+    <section ref={ref} id="demo" data-section="" className="section demo-section">
       <div className="container">
         <div className={`demo-head reveal${visible ? " is-visible" : ""}`}>
           <div>

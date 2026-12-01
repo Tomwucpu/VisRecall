@@ -11,7 +11,7 @@ export function Footer() {
   const { t } = useLang();
 
   return (
-    <footer className="site-footer">
+    <footer className="site-footer" data-section="">
       <div className="container footer-inner">
         <div className="footer-brand">
           <AppIcon size={28} />

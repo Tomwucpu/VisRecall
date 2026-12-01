@@ -49,6 +49,7 @@ export function Hero({ release, isNonWindows }: HeroProps) {
   return (
     <section
       id="top"
+      data-section=""
       className={`hero-section${introPhase === "playing" ? " hero-is-playing" : ""}`}
     >
       <InkIntro

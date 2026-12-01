@@ -10,7 +10,7 @@ export function Tech() {
   const d = t.tech.diagram;
 
   return (
-    <section ref={ref} id="tech" className="section tech-section">
+    <section ref={ref} id="tech" data-section="" className="section tech-section">
       <div className="container">
         <div className={`tech-head reveal${visible ? " is-visible" : ""}`}>
           <span className="section-eyebrow">{t.tech.eyebrow}</span>

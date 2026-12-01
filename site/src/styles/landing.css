@@ -20,17 +20,80 @@
   font-display: swap;
 }
 
-/* 落地页私有增补令牌（不改动主应用 tokens.css） */
+/* 落地页私有增补令牌：对齐 winc.si 纸墨底色与建筑斜线网格（不改动主应用 tokens.css） */
 :root {
-  --ink-wash: color-mix(in oklab, var(--ink) 6%, transparent);
-  --ink-wash-strong: color-mix(in oklab, var(--ink) 12%, transparent);
+  --bg: #f7f6f1;
+  --frame: color-mix(in srgb, var(--bg) 70%, #ffffff);
+  --surface: #ffffff;
+  --surface-2: #efeee8;
+  --surface-3: #e7e5de;
+  --ink: #1a1a18;
+  --ink-2: #5f5f59;
+  --ink-3: color-mix(in srgb, var(--ink) 64%, var(--bg));
+  --line: color-mix(in srgb, var(--ink) 14%, transparent);
+  --line-2: color-mix(in srgb, var(--ink) 22%, transparent);
+  --hover: color-mix(in srgb, var(--ink) 5%, transparent);
+  --active: color-mix(in srgb, var(--ink) 8%, transparent);
+  --thumb: #efeee8;
+  --elevated: #ffffff;
+  --inv-bg: #1a1a18;
+  --inv-ink: #f7f6f1;
+
   --seal-soft: color-mix(in oklab, var(--seal) 12%, transparent);
-  --paper-grain: url("/textures/paper.webp");
-  --section-gap: clamp(88px, 12vh, 156px);
-  --container-max: 1200px;
-  --gutter: 24px;
+
+  /* 建筑图纸式页边距导轨与 135° 斜线网格 */
+  --margin: max(clamp(0.875rem, 4vw, 4.5rem), calc((100vw - 1280px) / 2));
+  --inset: clamp(1rem, 2.5vw, 2.25rem);
+  --edge: calc(var(--margin) + var(--inset));
+  --hatch: repeating-linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--ink) 12%, transparent) 0 1px,
+    transparent 1px 7px
+  );
+
+  --section-gap: clamp(80px, 10vh, 132px);
   --nav-height: 64px;
   --display: "Noto Serif SC Sub", "Noto Serif Sub", "Songti SC", "STSong", "SimSun", Georgia, serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #000000;
+    --frame: #111111;
+    --surface: #1b1b19;
+    --surface-2: #222220;
+    --surface-3: #2a2a28;
+    --ink: #eeebe2;
+    --ink-2: #a3a3a3;
+    --ink-3: color-mix(in srgb, var(--ink) 58%, var(--bg));
+    --line: color-mix(in srgb, var(--ink) 14%, transparent);
+    --line-2: color-mix(in srgb, var(--ink) 22%, transparent);
+    --hover: rgba(255, 255, 255, 0.06);
+    --active: rgba(255, 255, 255, 0.11);
+    --thumb: #1c1c1a;
+    --elevated: #181816;
+    --inv-bg: #eeebe2;
+    --inv-ink: #111111;
+  }
+}
+
+[data-theme="dark"] {
+  --bg: #000000;
+  --frame: #111111;
+  --surface: #1b1b19;
+  --surface-2: #222220;
+  --surface-3: #2a2a28;
+  --ink: #eeebe2;
+  --ink-2: #a3a3a3;
+  --ink-3: color-mix(in srgb, var(--ink) 58%, var(--bg));
+  --line: color-mix(in srgb, var(--ink) 14%, transparent);
+  --line-2: color-mix(in srgb, var(--ink) 22%, transparent);
+  --hover: rgba(255, 255, 255, 0.06);
+  --active: rgba(255, 255, 255, 0.11);
+  --thumb: #1c1c1a;
+  --elevated: #181816;
+  --inv-bg: #eeebe2;
+  --inv-ink: #111111;
 }
 
 *,
@@ -42,11 +105,16 @@
 html {
   scroll-behavior: smooth;
   scroll-padding-top: calc(var(--nav-height) + 24px);
+  background-color: var(--bg);
+  color: var(--ink);
+  overflow-x: clip;
+  transition: background-color 0.5s var(--ease), color 0.5s var(--ease);
 }
 
 body {
   margin: 0;
   padding: 0;
+  position: relative;
   background-color: var(--bg);
   color: var(--ink);
   font-family: var(--sans);
@@ -55,38 +123,84 @@ body {
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   overflow-x: clip;
-  transition: background-color 0.2s var(--ease), color 0.2s var(--ease);
+  transition: background-color 0.5s var(--ease), color 0.5s var(--ease);
 }
 
-/* 宣纸纤维纹理叠加层（极轻，不干扰阅读与点击） */
-body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
+.page-shell {
+  position: relative;
+  min-height: 100vh;
+}
+
+/* 复刻 winc.si：左右页边斜线导轨 + 区块接缝水平斜线带 */
+.hatch {
   pointer-events: none;
-  z-index: 1;
-  background-image: var(--paper-grain, none);
-  background-repeat: repeat;
-  background-size: 420px 420px;
-  opacity: 0.34;
-  mix-blend-mode: multiply;
+  position: absolute;
+  inset: 0;
+  z-index: 0;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) body::before {
-    opacity: 0.12;
-    mix-blend-mode: screen;
-  }
+.hatch::before,
+.hatch::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--hatch);
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
 }
 
-[data-theme="dark"] body::before {
-  opacity: 0.12;
-  mix-blend-mode: screen;
+.hatch::before {
+  -webkit-mask-image:
+    linear-gradient(
+      to right,
+      transparent var(--margin),
+      #000 var(--margin) var(--edge),
+      transparent var(--edge) calc(100% - var(--edge)),
+      #000 calc(100% - var(--edge)) calc(100% - var(--margin)),
+      transparent calc(100% - var(--margin))
+    ),
+    linear-gradient(to bottom, transparent, #000 10rem, #000 calc(100% - 10rem), transparent);
+  mask-image:
+    linear-gradient(
+      to right,
+      transparent var(--margin),
+      #000 var(--margin) var(--edge),
+      transparent var(--edge) calc(100% - var(--edge)),
+      #000 calc(100% - var(--edge)) calc(100% - var(--margin)),
+      transparent calc(100% - var(--margin))
+    ),
+    linear-gradient(to bottom, transparent, #000 10rem, #000 calc(100% - 10rem), transparent);
+}
+
+.hatch::after {
+  -webkit-mask-image:
+    var(--hbands, linear-gradient(transparent, transparent)),
+    linear-gradient(
+      to right,
+      transparent,
+      #000 var(--margin),
+      #000 calc(100% - var(--margin)),
+      transparent
+    );
+  mask-image:
+    var(--hbands, linear-gradient(transparent, transparent)),
+    linear-gradient(
+      to right,
+      transparent,
+      #000 var(--margin),
+      #000 calc(100% - var(--margin)),
+      transparent
+    );
 }
 
 #root {
   position: relative;
-  z-index: 2;
+}
+
+main,
+.site-footer {
+  position: relative;
+  z-index: 1;
 }
 
 /* 键盘焦点可见性 */
@@ -113,9 +227,8 @@ button {
 /* --- 版式与容器 --- */
 .container {
   width: 100%;
-  max-width: var(--container-max);
   margin: 0 auto;
-  padding: 0 var(--gutter);
+  padding-inline: var(--edge);
 }
 
 .section {
@@ -299,10 +412,6 @@ html[lang="en"] .section-lead {
 @media (max-width: 767px) {
   body {
     font-size: 16px;
-  }
-
-  .container {
-    padding: 0 20px;
   }
 
   .vertical-inscription {

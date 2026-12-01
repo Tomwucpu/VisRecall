@@ -30,7 +30,7 @@ export function Download({ release, isNonWindows }: DownloadProps) {
   };
 
   return (
-    <section ref={ref} id="download" className="section download-section">
+    <section ref={ref} id="download" data-section="" className="section download-section">
       <div className="container">
         <div className={`download-panel reveal${visible ? " is-visible" : ""}`}>
           <div className="download-panel-head">

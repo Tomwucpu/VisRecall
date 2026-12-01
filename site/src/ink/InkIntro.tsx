@@ -113,16 +113,6 @@ export function InkIntro({ phase, onComplete, skipLabel, skipAria }: InkIntroPro
 
   return (
     <div className={`vr-ink-intro is-${phase}`} data-intro-phase={phase}>
-      {/* 终态与动画期常驻的淡墨残留背景 */}
-      <div className="vr-ink-ambient" aria-hidden="true">
-        <svg viewBox="0 0 1200 720" preserveAspectRatio="xMidYMid slice" focusable="false">
-          <g filter="url(#vr-ink-wash)">
-            <ellipse cx="620" cy="310" rx="410" ry="230" fill="var(--ink)" fillOpacity="0.06" />
-            <ellipse cx="420" cy="390" rx="260" ry="155" fill="var(--ink)" fillOpacity="0.038" />
-          </g>
-        </svg>
-      </div>
-
       {phase === "playing" && (
         <>
           <div className="vr-ink-stage" aria-hidden="true">

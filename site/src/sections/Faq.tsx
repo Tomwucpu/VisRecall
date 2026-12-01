@@ -6,7 +6,7 @@ export function Faq() {
   const { ref, visible } = useReveal<HTMLElement>();
 
   return (
-    <section ref={ref} id="faq" className="section faq-section">
+    <section ref={ref} id="faq" data-section="" className="section faq-section">
       <div className="container">
         <div className={`section-head reveal${visible ? " is-visible" : ""}`}>
           <span className="section-eyebrow">{t.faq.eyebrow}</span>
