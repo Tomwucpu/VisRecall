@@ -239,7 +239,7 @@ export const en = {
       },
       {
         q: "Can it search images without the cloud?",
-        a: "Basic text-in-image search works offline, but configuring a vision model API is strongly recommended for full image retrieval quality. Without a vision model, local PP-OCR and BGE embeddings only index visible text inside images (alongside source app, capture time and manual tags); they cannot interpret visual scenes, colours or chart structures, making recall on text-sparse or text-free images significantly limited. To unlock VisRecall's full image search capabilities, configure a multimodal model in Settings → Models (OpenAI-compatible, Anthropic, local Ollama or custom REST) and enable image parsing.",
+        a: "Yes, but with much weaker results. Offline, VisRecall can only search by text visible inside images—it cannot recognize objects, colours, or scenes. For the full search-by-description experience, we strongly recommend adding a vision model API (or local Ollama) in Settings → Models and enabling image parsing.",
       },
       {
         q: "Where are my files stored?",
