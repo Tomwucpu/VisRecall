@@ -147,6 +147,10 @@ pub struct Item {
     pub revision: i64,
     /// 主色（`insights.primary_color`，LEFT JOIN 而来；未解析或未给色时为 `None`）。
     pub primary_color: Option<String>,
+    /// 外部引用资产的已知状态（`available`/`missing`/`permission_denied`/`changed`/`removed`）；
+    /// 托管素材为 `None`。
+    #[serde(default)]
+    pub reference_status: Option<String>,
 }
 
 impl Item {

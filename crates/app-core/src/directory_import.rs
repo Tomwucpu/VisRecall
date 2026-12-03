@@ -19,7 +19,7 @@ use visrecall_library::{
 
 use crate::events::{
     AppEvent, EventSink, ImportTaskEvent, ImportTaskFinishedEvent, ItemEvent, ItemUpdatedEvent,
-    MAX_FINISHED_FAILURES,
+    ItemsDeletedEvent, MAX_DELETED_EVENT_IDS, MAX_FINISHED_FAILURES,
 };
 use crate::import_flow::{decode_imported_text, MAX_IMAGE_BYTES, MAX_TEXT_BYTES};
 
@@ -317,24 +317,71 @@ impl DirectoryImportService {
         }
         self.library
             .update_import_source_root(source_id, &root.display().to_string())?;
+        // 重定位后立即按新目录核验下属引用资产状态并通知前端，避免详情/卡片停留在旧的「文件缺失」。
+        let reader = visrecall_library::AssetReader::new(&self.library);
+        for asset in assets {
+            if let Ok(Some((_, changed))) = reader.sync_reference_status(&asset.item_id) {
+                if changed {
+                    self.sink.emit(AppEvent::ItemUpdated(ItemUpdatedEvent {
+                        id: asset.item_id,
+                        fields: vec!["referenceStatus".into()],
+                    }));
+                }
+            }
+        }
         self.source(source_id)
     }
 
     /// 移除来源只删除索引和派生缓存，不写入外部目录。
     pub fn remove(&self, source_id: &str, remove_items: bool) -> Result<u64, AppError> {
         self.source(source_id)?;
-        let mut removed = 0_u64;
+        let assets = self.library.list_external_assets(source_id)?;
+        let mut deleted = 0_u64;
+        let mut failed = 0_u64;
+        let mut deleted_ids = Vec::new();
         if remove_items {
-            for asset in self.library.list_external_assets(source_id)? {
-                self.library.delete_item(&asset.item_id)?;
-                self.sink
-                    .emit(AppEvent::ItemDeleted(ItemEvent { id: asset.item_id }));
-                removed += 1;
+            for asset in assets {
+                let result = (|| -> Result<(), AppError> {
+                    self.library
+                        .clear_source_path_exclusion(&asset.source_id, &asset.relative_path)?;
+                    self.library.delete_item(&asset.item_id).map(|_| ())
+                })();
+                match result {
+                    Ok(()) | Err(AppError::NotFound) => {
+                        deleted += 1;
+                        deleted_ids.push(asset.item_id);
+                    }
+                    Err(err) => {
+                        failed += 1;
+                        tracing::warn!(item_id = %asset.item_id, %err, "remove source item delete failed");
+                    }
+                }
             }
+            // 素材已逐条删除以清理派生文件；仍传入 remove_items，让来源排除记录与残留行一并清除。
+            self.library.remove_import_source(source_id, true)?;
+            if deleted > 0 || failed > 0 {
+                let event_ids = if deleted_ids.len() <= MAX_DELETED_EVENT_IDS {
+                    deleted_ids
+                } else {
+                    Vec::new()
+                };
+                self.sink.emit(AppEvent::ItemsDeleted(ItemsDeletedEvent {
+                    deleted,
+                    failed,
+                    deleted_ids: event_ids,
+                }));
+            }
+            return Ok(deleted);
         }
-        // 素材已逐条删除以清理派生文件；仍传入 remove_items，让来源排除记录一并清除。
-        self.library.remove_import_source(source_id, remove_items)?;
-        Ok(removed)
+        self.library.remove_import_source(source_id, false)?;
+        // 保留索引停用来源：通知前端刷新卡片与详情里的「来源已移除」状态。
+        for asset in assets {
+            self.sink.emit(AppEvent::ItemUpdated(ItemUpdatedEvent {
+                id: asset.item_id,
+                fields: vec!["referenceStatus".into()],
+            }));
+        }
+        Ok(0)
     }
 
     fn scan_into(
@@ -661,8 +708,14 @@ impl DirectoryImportService {
             } else {
                 "missing"
             };
-            self.library
-                .set_external_asset_status(&asset.item_id, status)?;
+            if asset.source_status != status {
+                self.library
+                    .set_external_asset_status(&asset.item_id, status)?;
+                self.sink.emit(AppEvent::ItemUpdated(ItemUpdatedEvent {
+                    id: asset.item_id,
+                    fields: vec!["referenceStatus".into()],
+                }));
+            }
         }
         Ok(())
     }

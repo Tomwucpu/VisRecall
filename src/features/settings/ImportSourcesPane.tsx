@@ -46,7 +46,12 @@ export function ImportSourcesPane() {
       const selection = await api.pickImportDirectory();
       if (selection !== null) {
         await api.relocateImportSource(source.id, selection.token);
-        await queryClient.invalidateQueries({ queryKey: queryKeys.importSources });
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: queryKeys.importSources }),
+          queryClient.invalidateQueries({ queryKey: queryKeys.items }),
+          queryClient.invalidateQueries({ queryKey: ["items-filtered"] }),
+          queryClient.invalidateQueries({ queryKey: ["detail"] }),
+        ]);
         pushToast("目录已重新定位，可刷新同步内容");
       }
     } catch (reason) {
@@ -68,6 +73,11 @@ export function ImportSourcesPane() {
         queryClient.invalidateQueries({ queryKey: queryKeys.importSources }),
         queryClient.invalidateQueries({ queryKey: queryKeys.items }),
         queryClient.invalidateQueries({ queryKey: ["items-filtered"] }),
+        queryClient.invalidateQueries({ queryKey: ["detail"] }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.tags }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.usage }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.orphans }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.purgePreview }),
       ]);
       pushToast(removeItems ? "来源及关联索引已移除，外部原件未改动" : "来源已停用，素材索引仍保留");
     } catch (reason) {

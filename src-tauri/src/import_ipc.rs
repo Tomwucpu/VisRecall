@@ -1,7 +1,7 @@
 //! 主动导入的原生选择、短期令牌、任务查询与来源管理命令。
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -743,9 +743,16 @@ pub async fn open_reference_file(
     item_id: String,
     reveal: Option<bool>,
 ) -> Result<(), ApiError> {
-    let path: PathBuf = run_blocking(app.clone(), move |core| {
+    let reveal = reveal.unwrap_or(false);
+    let target: PathBuf = run_blocking(app.clone(), move |core| {
         let library = core.library().map_err(ApiError::from)?;
-        let asset = visrecall_library::AssetReader::new(library)
+        let reader = visrecall_library::AssetReader::new(library);
+        if reveal {
+            return reader
+                .resolve_reveal_directory(&item_id)
+                .map_err(|err| ApiError::from(&err));
+        }
+        let asset = reader
             .resolve(&item_id)
             .map_err(|err| ApiError::from(&err))?;
         if asset.storage_mode != visrecall_domain::item::StorageMode::Reference {
@@ -754,11 +761,6 @@ pub async fn open_reference_file(
         Ok(asset.path)
     })
     .await?;
-    let target = if reveal.unwrap_or(false) {
-        path.parent().unwrap_or(Path::new(&path)).to_path_buf()
-    } else {
-        path
-    };
     tauri::async_runtime::spawn_blocking(move || {
         use tauri_plugin_opener::OpenerExt;
         app.opener()

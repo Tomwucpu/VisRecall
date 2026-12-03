@@ -43,10 +43,11 @@ pub(crate) fn run_for(ctx: &JobCtx<'_>) -> Result<(), AppError> {
         .insight_get(&item.id)?
         .unwrap_or_else(|| Insight::empty(&item.id, now));
 
-    let original_text = if item.kind == ItemKind::Image {
-        String::new()
-    } else {
-        read_original_text(ctx.library, &item).unwrap_or_default()
+    let original_text = match item.kind {
+        ItemKind::Image => String::new(),
+        // 文本素材原文读不到（如外部引用文件已移动）不得吞成空串覆盖既有索引。
+        ItemKind::Text => read_original_text(ctx.library, &item)?,
+        ItemKind::Link => read_original_text(ctx.library, &item).unwrap_or_default(),
     };
 
     // 占位摘要（阶段一）：OCR 为空/缺失时不写，summary 保持 NULL、source 保持 none

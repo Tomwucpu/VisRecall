@@ -98,13 +98,13 @@ export default function App() {
 
   // 切换筛选/首次进入筛选时，新查询会短暂 pending：先把上一份可见结果留在网格里，
   // 避免整块加载占位把已有卡片卸载（与 React Query 的 keepPreviousData 同效）。
+  // 注意：当非 pending 状态下列表真正被删空时必须同步清成空数组，否则下次切换会闪现已删卡片。
   const lastVisibleCards = useRef<ItemCardData[]>([]);
   useEffect(() => {
-    // 只记普通列表/筛选列表；检索结果不参与，避免清空搜索时短暂显示旧命中。
-    if (!searching && visibleCards.length > 0) {
+    if (!searching && !listQuery.isPending) {
       lastVisibleCards.current = visibleCards;
     }
-  }, [visibleCards, searching]);
+  }, [visibleCards, searching, listQuery.isPending]);
   const gridCards =
     !searching && listQuery.isPending && list.length === 0
       ? lastVisibleCards.current
@@ -118,7 +118,10 @@ export default function App() {
     selectAllLoaded,
     clear: clearSelection,
     exit: exitSelection,
+    remove: removeSelection,
   } = selection;
+  const { removeIds: removeSearchIds } = search;
+  const { pruneTags, replaceTag } = filters;
 
   // 传给卡片的回调必须稳定，否则 memo 后的 ItemCard 每次列表渲染都会重新渲染。
   const { toggle: toggleSelection } = selection;
@@ -134,6 +137,23 @@ export default function App() {
   const tagOptions = useMemo(
     () => (tagsQuery.data ?? []).map((tag) => tag.name),
     [tagsQuery.data],
+  );
+
+  // 标签因最后一条素材删除自动归 0 清理或被手动删除时，同步移除已失效的活跃标签筛选。
+  useEffect(() => {
+    if (tagsQuery.isSuccess) {
+      pruneTags(new Set(tagsQuery.data.map((tag) => tag.name)));
+    }
+  }, [tagsQuery.isSuccess, tagsQuery.data, pruneTags]);
+
+  // 单条删除或发现后端已不存在时，立即收敛检索态、多选集与兜底缓存。
+  const handleItemDeleted = useCallback(
+    (id: string) => {
+      removeSearchIds([id]);
+      removeSelection([id]);
+      lastVisibleCards.current = lastVisibleCards.current.filter((card) => card.id !== id);
+    },
+    [removeSearchIds, removeSelection],
   );
 
   // 筛选变化等同于「重新开始一轮选择」：已选 id 可能已不在结果集里。
@@ -202,17 +222,20 @@ export default function App() {
     });
   }, []);
 
-  // 列表被事件重置后选中项可能已不存在：自动收起，避免详情停在幽灵数据上。
+  const viewLoading = searching ? search.busy || search.status === "idle" : listQuery.isPending;
+
+  // 列表被事件重置或删除后选中项可能已不存在：只要当前视图不在加载/防抖中，即使删到 0 条也应自动收起，
+  // 避免详情停在幽灵数据或空抽屉上。
   useEffect(() => {
     if (
       selectedId !== null &&
-      visibleCards.length > 0 &&
+      !viewLoading &&
       !visibleCards.some((item) => item.id === selectedId)
     ) {
       setSelectedId(null);
       setDetailHidden(true);
     }
-  }, [visibleCards, selectedId]);
+  }, [visibleCards, selectedId, viewLoading]);
 
   // 全局键盘：Esc 退出选择/收起详情、T 切主题、B 折叠侧栏；Ctrl+A 仅在多选模式下全选。
   useEffect(() => {
@@ -331,7 +354,7 @@ export default function App() {
     selected ??
     (selectedId !== null &&
     visibleCards.length === 0 &&
-    (listQuery.isPending || search.busy) &&
+    viewLoading &&
     lastSelectedCard.current?.id === selectedId
       ? lastSelectedCard.current
       : null);
@@ -366,16 +389,35 @@ export default function App() {
     setDeleting(true);
     let deleted = 0;
     let failed = 0;
+    const removedIds: string[] = [];
     try {
       for (let offset = 0; offset < ids.length; offset += DELETE_BATCH_SIZE) {
-        const report = await api.deleteItems(ids.slice(offset, offset + DELETE_BATCH_SIZE));
+        const batch = ids.slice(offset, offset + DELETE_BATCH_SIZE);
+        const report = await api.deleteItems(batch);
         deleted += report.deleted;
         failed += report.failed;
+        if (Array.isArray(report.deletedIds)) {
+          removedIds.push(...report.deletedIds);
+        } else if (report.failed === 0) {
+          removedIds.push(...batch);
+        }
       }
-      selection.remove(ids);
-      // 事件载荷只有计数，批量删除在这里按已知 ids 立即移除，避免等一次整表重取。
-      removeItemsEverywhere(queryClient, new Set(ids));
-      if (selectedId !== null && ids.includes(selectedId)) {
+      const removedSet = new Set(removedIds);
+      if (removedSet.size > 0) {
+        void queryClient.cancelQueries({ queryKey: queryKeys.items });
+        void queryClient.cancelQueries({ queryKey: ["items-filtered"] });
+        selection.remove(removedIds);
+        // 同步移除列表缓存、检索结果、详情缓存与兜底可见卡片，避免前端残留。
+        removeItemsEverywhere(queryClient, removedSet);
+        removeSearchIds(removedIds);
+        for (const id of removedIds) {
+          queryClient.removeQueries({ queryKey: queryKeys.detail(id) });
+        }
+        lastVisibleCards.current = lastVisibleCards.current.filter(
+          (card) => !removedSet.has(card.id),
+        );
+      }
+      if (selectedId !== null && removedSet.has(selectedId)) {
         closeDetail();
       }
       setConfirmDeleteOpen(false);
@@ -389,7 +431,7 @@ export default function App() {
     } finally {
       setDeleting(false);
     }
-  }, [selection, selectedId, deleting, closeDetail, queryClient]);
+  }, [selection, selectedId, deleting, closeDetail, queryClient, removeSearchIds]);
 
   return (
     <div className="app">
@@ -430,6 +472,7 @@ export default function App() {
           onToggle={() => setSidebarCollapsed((value) => !value)}
           itemCount={shownCount}
           onTagFilter={filters.toggleTag}
+          onTagRenamed={replaceTag}
           activeTags={filters.state.tags}
         />
 
@@ -557,7 +600,12 @@ export default function App() {
           inert={detailHidden}
         >
           {shownSelected !== null ? (
-            <DetailPanel item={shownSelected} onClose={closeDetail} onRename={setRenameTarget} />
+            <DetailPanel
+              item={shownSelected}
+              onClose={closeDetail}
+              onRename={setRenameTarget}
+              onDeleted={handleItemDeleted}
+            />
           ) : (
             <DetailEmpty />
           )}

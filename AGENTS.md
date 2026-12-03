@@ -61,7 +61,7 @@ cargo run -p visrecall-eval -- --db <库目录> --queries docs/eval/queries.temp
 pnpm release:build
 ```
 
-PR 前最低验证：`pnpm typecheck && pnpm lint && pnpm test`，以及 `cargo test --workspace`。
+日常修改验证：按改动范围跑对应定向测试（如 `pnpm exec vitest related <改动文件> --run`、`pnpm test -- <测试文件>`、`cargo test -p <crate>`）；仅在 PR 合入或发版前跑全量最低验证：`pnpm typecheck && pnpm lint && pnpm test` 与 `cargo test --workspace`。
 
 ---
 

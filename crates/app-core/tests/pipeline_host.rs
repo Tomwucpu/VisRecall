@@ -152,6 +152,7 @@ fn initial_indexing_warns_but_does_not_panic_for_missing_item() {
         content_hash: "x".into(),
         revision: 0,
         primary_color: None,
+        reference_status: None,
     };
     enqueue_initial_indexing(&library, &ghost);
     assert_eq!(library.job_counts().unwrap(), (0, 0));

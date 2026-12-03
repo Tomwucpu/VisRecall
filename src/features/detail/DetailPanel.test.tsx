@@ -75,7 +75,7 @@ test("shows reference provenance and opens the original without copying it", asy
       ocrTextTruncated: false, originalUrl: null, tags: [],
       reference: {
         sourceId: "source-1", sourcePath: "D:\\素材", relativePath: "目录\\引用.png",
-        status: "available", lastIndexedAt: 1_700_000_000_000,
+        status: "available", lastIndexedAt: 1_700_000_000_000, canRevealDirectory: true,
       },
     },
   });
@@ -691,4 +691,71 @@ test.each([
 
   expect(await screen.findByText(toast)).toBeInTheDocument();
   expect(writeText).toHaveBeenCalledExactlyOnceWith(text);
+});
+
+test("disables open-original and reparse when reference file is missing but keeps reveal-directory if available", async () => {
+  commands.getItemExt.mockResolvedValueOnce(
+    detailWith({
+      reference: {
+        sourceId: "source-1",
+        sourcePath: "D:\\素材",
+        relativePath: "目录\\已移动.png",
+        status: "missing",
+        lastIndexedAt: 1_700_000_000_000,
+        canRevealDirectory: true,
+      },
+    }),
+  );
+  renderPanel(<DetailPanel item={item} onClose={() => {}} />);
+
+  expect(await screen.findByText("文件缺失")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "打开原文件" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "重新解析" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "打开所在目录" })).toBeEnabled();
+});
+
+test("disables all reference open actions and reparse when source is removed", async () => {
+  commands.getItemExt.mockResolvedValueOnce(
+    detailWith({
+      reference: {
+        sourceId: "source-1",
+        sourcePath: "D:\\素材",
+        relativePath: "目录\\已移除.png",
+        status: "removed",
+        lastIndexedAt: 1_700_000_000_000,
+        canRevealDirectory: false,
+      },
+    }),
+  );
+  renderPanel(<DetailPanel item={item} onClose={() => {}} />);
+
+  expect(await screen.findByText("来源已移除")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "打开原文件" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "打开所在目录" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "重新解析" })).toBeDisabled();
+});
+
+test("evicts ghost card via onDeleted when deleteItem returns NOT_FOUND", async () => {
+  const onClose = vi.fn();
+  const onDeleted = vi.fn();
+  commands.itemDelete.mockRejectedValueOnce({ code: "NOT_FOUND", message: "not found" });
+  renderPanel(<DetailPanel item={item} onClose={onClose} onDeleted={onDeleted} />);
+
+  fireEvent.click(screen.getByRole("button", { name: "删除素材" }));
+  fireEvent.click(screen.getByRole("button", { name: "彻底删除" }));
+
+  expect(await screen.findByText("该素材已不存在")).toBeInTheDocument();
+  expect(onDeleted).toHaveBeenCalledWith("abc123");
+  expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+test("reports missing text file accurately when copying a missing text item", async () => {
+  commands.copyItemOriginal.mockRejectedValueOnce({
+    code: "FILE_MISSING",
+    message: "file missing: note.txt",
+  });
+  renderPanel(<DetailPanel item={{ ...item, kind: "text" }} onClose={() => {}} />);
+
+  fireEvent.click(screen.getByRole("button", { name: "复制原文" }));
+  expect(await screen.findByText("原文文件缺失")).toBeInTheDocument();
 });

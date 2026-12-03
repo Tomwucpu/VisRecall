@@ -28,7 +28,7 @@ pub mod tags;
 pub mod vector_index;
 pub mod vectors;
 
-pub use assets::{validate_relative_path, AssetReader, ResolvedAsset};
+pub use assets::{validate_relative_path, AssetReader, ReferenceProbe, ResolvedAsset};
 pub use cleanup::StartupCleanup;
 pub use config::{
     AppConfig, BallConfig, CaptureConfig, HotkeyConfig, ModelConfig, ModelEntry, PrivacyConfig,

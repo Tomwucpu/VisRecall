@@ -4,12 +4,14 @@ import { api, SUMMARY_PLACEHOLDER, type TagChip } from "../../lib/api";
 import { errorCode, errorMessage } from "../../lib/errors";
 import {
   copyLabel,
+  fileMissingMessage,
   formatAbsoluteTime,
   formatRelativeTime,
   kindLabel,
   statusLabel,
   toOriginalSrc,
 } from "../../lib/format";
+import { removeItemsEverywhere } from "../../lib/itemCache";
 import { queryKeys } from "../../lib/queryClient";
 import { pushToast } from "../../lib/toast";
 import { ConfirmDialog } from "../common/ConfirmDialog";
@@ -22,6 +24,8 @@ type Props = {
   onClose: () => void;
   /** 打开重命名弹窗；不传时标题区不显示铅笔按钮。 */
   onRename?: (item: ItemCardData) => void;
+  /** 单条删除成功或发现后端已不存在（`NOT_FOUND`）时通知上层同步清理检索态与多选集。 */
+  onDeleted?: (id: string) => void;
 };/** 备注上限（契约草案：10000 字，超限阻止输入而不是截断保存）。 */
 const NOTE_LIMIT = 10_000;
 
@@ -79,7 +83,7 @@ const REFERENCE_STATUS_LABEL: Record<string, string> = {
  * 缺能力处一律显式占位（「待阶段 02 提供」），不显示任何伪造内容。
  * AI 描述区块只渲染 `SUMMARY_PLACEHOLDER`，复制按钮始终禁用（红线）。
  */
-export function DetailPanel({ item, onClose, onRename }: Props) {
+export function DetailPanel({ item, onClose, onRename, onDeleted }: Props) {
   const queryClient = useQueryClient();
   const detail = useQuery({
     queryKey: queryKeys.detail(item.id),
@@ -264,13 +268,23 @@ export function DetailPanel({ item, onClose, onRename }: Props) {
       // 按错误码给出可操作的提示，而不是把后端 message 原样抛给用户。
       const code = errorCode(error);
       if (code === "FILE_MISSING") {
-        pushToast("原图文件缺失", "error");
+        pushToast(fileMissingMessage(item.kind), "error");
       } else if (code === "CLIPBOARD_BUSY") {
         pushToast("剪贴板被占用，请重试", "error");
       } else {
         pushToast(errorMessage(error), "error");
       }
     }
+  };
+
+  /** 单条删除成功或后端已不存在（`NOT_FOUND`）时立即收敛所有前端视图缓存并收起详情。 */
+  const evictDeleted = (id: string) => {
+    void queryClient.cancelQueries({ queryKey: queryKeys.items });
+    void queryClient.cancelQueries({ queryKey: ["items-filtered"] });
+    removeItemsEverywhere(queryClient, new Set([id]));
+    queryClient.removeQueries({ queryKey: queryKeys.detail(id) });
+    onDeleted?.(id);
+    onClose();
   };
 
   const addTag = async (name: string) => {
@@ -290,12 +304,12 @@ export function DetailPanel({ item, onClose, onRename }: Props) {
     setConfirmOpen(false);
     try {
       await api.deleteItem(item.id);
-      onClose();
+      evictDeleted(item.id);
     } catch (error) {
       if (errorCode(error) === "NOT_FOUND") {
-        // 素材已被删掉：提示一句并收起面板，列表由事件刷新。
+        // 素材已在后端被删掉：提示一句、主动清除前端残留幽灵卡片并收起面板。
         pushToast("该素材已不存在", "error");
-        onClose();
+        evictDeleted(item.id);
         return;
       }
       pushToast(errorMessage(error), "error");
@@ -311,9 +325,15 @@ export function DetailPanel({ item, onClose, onRename }: Props) {
       void queryClient.invalidateQueries({ queryKey: queryKeys.detail(item.id) });
       pushToast("已重新开始解析", "info");
     } catch (error) {
-      if (errorCode(error) === "NOT_FOUND") {
+      const code = errorCode(error);
+      if (code === "NOT_FOUND") {
         pushToast("该素材已不存在", "error");
-        onClose();
+        evictDeleted(item.id);
+        return;
+      }
+      if (code === "FILE_MISSING") {
+        pushToast(fileMissingMessage(item.kind), "error");
+        void queryClient.invalidateQueries({ queryKey: queryKeys.detail(item.id) });
         return;
       }
       pushToast(errorMessage(error), "error");
@@ -356,6 +376,18 @@ export function DetailPanel({ item, onClose, onRename }: Props) {
   const summarySource = extras?.summarySource ?? "none";
   const bodyText = extras?.bodyText ?? null;
   const reference = extras?.reference ?? null;
+  const referenceUnavailable =
+    reference !== null &&
+    (reference.status === "missing" ||
+      reference.status === "removed" ||
+      reference.status === "permission_denied");
+  const referenceUnavailableLabel = referenceUnavailable
+    ? (REFERENCE_STATUS_LABEL[reference.status] ?? "原文件不可用")
+    : null;
+  const canRevealReferenceDir =
+    reference !== null &&
+    reference.status !== "removed" &&
+    (reference.canRevealDirectory ?? reference.status === "available");
   // `get_item_ext` 返回的是逻辑协议 URL，必须转成 WebView 能加载的地址，
   // 否则覆盖层加载失败后会静默回退到 480px 缩略图（看起来「不是原图」）。
   const originalUrl = toOriginalSrc(extras?.originalUrl ?? null);
@@ -889,8 +921,30 @@ export function DetailPanel({ item, onClose, onRename }: Props) {
                 <div><dt>最后索引</dt><dd>{reference.lastIndexedAt == null ? "—" : formatAbsoluteTime(reference.lastIndexedAt)}</dd></div>
               </dl>
               <div className="d-reference-actions">
-                <button type="button" className="mini-btn" disabled={referenceBusy} onClick={() => void openReference(false)}>打开原文件</button>
-                <button type="button" className="mini-btn" disabled={referenceBusy} onClick={() => void openReference(true)}>打开所在目录</button>
+                <button
+                  type="button"
+                  className="mini-btn"
+                  disabled={referenceBusy || referenceUnavailable}
+                  title={
+                    referenceUnavailableLabel !== null
+                      ? `${referenceUnavailableLabel}，无法打开原文件`
+                      : "打开原文件"
+                  }
+                  onClick={() => void openReference(false)}
+                >
+                  打开原文件
+                </button>
+                <button
+                  type="button"
+                  className="mini-btn"
+                  disabled={referenceBusy || !canRevealReferenceDir}
+                  title={
+                    !canRevealReferenceDir ? "来源目录不可用，无法打开所在目录" : "打开所在目录"
+                  }
+                  onClick={() => void openReference(true)}
+                >
+                  打开所在目录
+                </button>
               </div>
             </section>
           )}
@@ -902,8 +956,12 @@ export function DetailPanel({ item, onClose, onRename }: Props) {
             <button
               type="button"
               className="btn"
-              disabled={reparseBusy}
-              title="用当前选用模型重新运行 OCR、索引与 AI 摘要"
+              disabled={reparseBusy || referenceUnavailable}
+              title={
+                referenceUnavailableLabel !== null
+                  ? `${referenceUnavailableLabel}，无法重新解析`
+                  : "用当前选用模型重新运行 OCR、索引与 AI 摘要"
+              }
               onClick={() => void reparse()}
             >
               {reparseBusy ? "重新解析中…" : "重新解析"}

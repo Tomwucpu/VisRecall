@@ -5,7 +5,9 @@ use visrecall_domain::{AppError, ItemKind};
 
 use super::AppCore;
 use crate::detail::{load_detail, ItemDetail};
-use crate::events::{AppEvent, ContentEvent, ItemEvent, ItemUpdatedEvent, ItemsDeletedEvent};
+use crate::events::{
+    AppEvent, ContentEvent, ItemEvent, ItemUpdatedEvent, ItemsDeletedEvent, MAX_DELETED_EVENT_IDS,
+};
 
 impl AppCore {
     /// 详情聚合（素材本体 + 原文/原图 URL + 标签）。
@@ -126,6 +128,7 @@ impl AppCore {
         let mut seen = std::collections::HashSet::new();
         let mut deleted = 0u64;
         let mut failed = 0u64;
+        let mut deleted_ids = Vec::new();
 
         for id in ids {
             let id = id.trim();
@@ -141,7 +144,10 @@ impl AppCore {
             })();
 
             match result {
-                Ok(()) | Err(AppError::NotFound) => deleted += 1,
+                Ok(()) | Err(AppError::NotFound) => {
+                    deleted += 1;
+                    deleted_ids.push(id.to_string());
+                }
                 Err(err) => {
                     failed += 1;
                     tracing::warn!(item_id = id, %err, "batch delete failed");
@@ -149,13 +155,28 @@ impl AppCore {
             }
         }
 
-        let report = ItemsDeletedEvent { deleted, failed };
-        self.sink.emit(AppEvent::ItemsDeleted(report));
+        let event_ids = if deleted_ids.len() <= MAX_DELETED_EVENT_IDS {
+            deleted_ids.clone()
+        } else {
+            Vec::new()
+        };
+        let report = ItemsDeletedEvent {
+            deleted,
+            failed,
+            deleted_ids,
+        };
+        self.sink.emit(AppEvent::ItemsDeleted(ItemsDeletedEvent {
+            deleted,
+            failed,
+            deleted_ids: event_ids,
+        }));
         Ok(report)
     }
 
     /// 重新解析：本地链路始终重跑，云端阶段按当前设置决定，成功后发 `item_updated`。
     ///
+    /// 先校验原文件可读：外部引用文件已移动/缺失或来源已移除时直接返回错误并同步状态，
+    /// 不改 `parsing`、不破坏已有索引与摘要。
     /// `bump_revision` 让进行中的旧任务作废（worker 的 stale 检查），点击立即生效；
     /// 图片从 `ocr` 重跑（handler 视开关接力 index + vlm），文本/链接显式入队 index，
     /// 文本在开关允许时再入队 vlm（`index` handler 不接力 vlm）。旧结果无需清理：
@@ -163,6 +184,26 @@ impl AppCore {
     pub fn reparse_item(&self, id: &str) -> Result<(), AppError> {
         let library = self.library_required()?;
         let item = library.get_item(id)?.ok_or(AppError::NotFound)?;
+        if matches!(item.kind, ItemKind::Image | ItemKind::Text) {
+            let reader = visrecall_library::AssetReader::new(library);
+            if let Some((probe, changed)) = reader.sync_reference_status(id)? {
+                if changed {
+                    self.sink.emit(AppEvent::ItemUpdated(ItemUpdatedEvent {
+                        id: id.to_string(),
+                        fields: vec!["referenceStatus".to_string()],
+                    }));
+                }
+                if probe.status != "available" {
+                    return Err(match probe.status.as_str() {
+                        "permission_denied" => AppError::Io("引用文件无访问权限".into()),
+                        "removed" => AppError::FileMissing("引用来源已移除".into()),
+                        _ => AppError::FileMissing(probe.relative_path),
+                    });
+                }
+            } else {
+                reader.resolve(id)?;
+            }
+        }
         // 状态回 parsing：卡片/详情立即出现「解析中」反馈，由本地收口或 vlm 结果再翻 Ready/Pending
         library.update_status(id, visrecall_domain::ItemStatus::Parsing, None)?;
         if item.kind == ItemKind::Image {

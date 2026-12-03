@@ -386,7 +386,9 @@ fn run_job(shared: &Arc<Shared>, job: Job) {
         }
         Err(err) => {
             let message = err.to_string();
-            let terminal = err.is_config_error() || job.attempts >= shared.config.max_attempts;
+            let file_missing = matches!(err, AppError::FileMissing(_));
+            let terminal =
+                err.is_config_error() || file_missing || job.attempts >= shared.config.max_attempts;
             if terminal {
                 tracing::warn!(
                     job = %job.id,
@@ -395,6 +397,34 @@ fn run_job(shared: &Arc<Shared>, job: Job) {
                     %message,
                     "job failed permanently"
                 );
+                if file_missing {
+                    if let Ok(Some(_)) = shared.library.external_asset_for_item(&job.item_id) {
+                        if let Err(status_err) = shared
+                            .library
+                            .set_external_asset_status(&job.item_id, "missing")
+                        {
+                            tracing::warn!(%status_err, item = %job.item_id, "mark external asset missing failed");
+                        }
+                    }
+                }
+                // `ocr` / `index` 终态失败时，确保素材退出 `parsing`，不永远卡在解析中。
+                if job.stage != crate::STAGE_VLM {
+                    if let Ok(Some(item)) = shared.library.get_item(&job.item_id) {
+                        if item.status == visrecall_domain::ItemStatus::Parsing {
+                            if let Err(status_err) = shared.library.update_status(
+                                &job.item_id,
+                                visrecall_domain::ItemStatus::Failed,
+                                None,
+                            ) {
+                                tracing::warn!(%status_err, item = %job.item_id, "mark item failed after terminal job error");
+                            } else {
+                                shared.events.item_pending(&job.item_id);
+                            }
+                        } else if file_missing {
+                            shared.events.item_pending(&job.item_id);
+                        }
+                    }
+                }
                 if let Err(db_err) = shared.library.finish_job_failed(&job.id, &message) {
                     tracing::warn!(%db_err, "mark job failed");
                 }

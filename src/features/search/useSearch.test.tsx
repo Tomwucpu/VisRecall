@@ -2,8 +2,34 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { api } from "../../lib/api";
+import { commands } from "../../lib/bindings";
 import type { SearchResponse } from "../../lib/searchTypes";
 import { SEARCH_DEBOUNCE_MS, useSearch } from "./useSearch";
+
+const eventMocks = vi.hoisted(() => ({
+  handlers: [] as { name: string; handler: (event: { payload: unknown }) => void }[],
+}));
+
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: (name: string, handler: (event: { payload: unknown }) => void) => {
+    const entry = { name, handler };
+    eventMocks.handlers.push(entry);
+    return Promise.resolve(() => {
+      const idx = eventMocks.handlers.indexOf(entry);
+      if (idx !== -1) {
+        eventMocks.handlers.splice(idx, 1);
+      }
+    });
+  },
+}));
+
+function emit(name: string, payload: unknown = {}) {
+  for (const entry of [...eventMocks.handlers]) {
+    if (entry.name === name) {
+      entry.handler({ payload });
+    }
+  }
+}
 
 function response(raw: string, ids: string[]): SearchResponse {
   return {
@@ -52,6 +78,7 @@ function response(raw: string, ids: string[]): SearchResponse {
 }
 
 beforeEach(() => {
+  eventMocks.handlers.length = 0;
   vi.useFakeTimers();
 });
 
@@ -145,4 +172,69 @@ test("surfaces backend errors and clears them on the next successful search", as
   expect(result.current.status).toBe("ready");
   expect(result.current.error).toBeNull();
   expect(result.current.hits[0]?.item.id).toBe("a");
+});
+
+test("removes deleted items from search hits on item_deleted and items_deleted", async () => {
+  vi.spyOn(api, "search").mockResolvedValue(response("设计", ["a", "b", "c"]));
+  const { result } = renderHook(() => useSearch("设计"));
+
+  await act(async () => {
+    vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS);
+  });
+  expect(result.current.hits.map((hit) => hit.item.id)).toEqual(["a", "b", "c"]);
+
+  act(() => {
+    emit("item_deleted", { id: "a" });
+  });
+  expect(result.current.hits.map((hit) => hit.item.id)).toEqual(["b", "c"]);
+  expect(result.current.response?.total).toBe(2);
+
+  act(() => {
+    emit("items_deleted", { deleted: 1, failed: 0, deletedIds: ["c"] });
+  });
+  expect(result.current.hits.map((hit) => hit.item.id)).toEqual(["b"]);
+  expect(result.current.response?.total).toBe(1);
+});
+
+test("patches updated search hits in place and evicts them if getItem fails", async () => {
+  vi.spyOn(api, "search").mockResolvedValue(response("设计", ["a", "b"]));
+  const getItem = vi
+    .spyOn(commands, "getItem")
+    .mockResolvedValueOnce({
+      id: "a",
+      kind: "image",
+      status: "ready",
+      capturedAt: 1,
+      sourceApp: null,
+      sourceTitle: "a",
+      title: "改名后",
+      sourceUrl: null,
+      width: null,
+      height: null,
+      charCount: null,
+      note: "",
+      thumbUrl: null,
+      primaryColor: null,
+      preview: null,
+      referenceStatus: "missing",
+    })
+    .mockRejectedValueOnce({ code: "NOT_FOUND", message: "not found" });
+
+  const { result } = renderHook(() => useSearch("设计"));
+  await act(async () => {
+    vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS);
+  });
+  expect(result.current.hits).toHaveLength(2);
+
+  await act(async () => {
+    emit("item_updated", { id: "a", fields: ["referenceStatus"] });
+  });
+  expect(getItem).toHaveBeenCalledWith("a");
+  expect(result.current.hits[0]?.item.title).toBe("改名后");
+  expect(result.current.hits[0]?.item.referenceStatus).toBe("missing");
+
+  await act(async () => {
+    emit("item_updated", { id: "b", fields: ["status"] });
+  });
+  expect(result.current.hits.map((hit) => hit.item.id)).toEqual(["a"]);
 });

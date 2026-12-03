@@ -22,6 +22,21 @@ pub struct ResolvedAsset {
     pub revision: i64,
 }
 
+/// 外部引用资产的实时探测快照（不暴露未校验路径）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReferenceProbe {
+    pub source_id: String,
+    pub source_path: String,
+    pub relative_path: String,
+    /// 当前有效状态：`available` / `missing` / `permission_denied` / `removed`。
+    pub status: String,
+    /// 库内原先记录的 `external_assets.source_status`。
+    pub persisted_status: String,
+    pub last_indexed_at: Option<i64>,
+    /// 是否能打开文件所在目录（文件丢失但父目录或来源根目录仍在时为 `true`）。
+    pub can_reveal_directory: bool,
+}
+
 pub struct AssetReader<'a> {
     library: &'a Library,
 }
@@ -129,6 +144,203 @@ impl<'a> AssetReader<'a> {
     pub fn read_text(&self, item_id: &str, maximum: u64) -> Result<String, AppError> {
         let bytes = self.read_bytes(item_id, maximum)?;
         Ok(decode_text(&bytes))
+    }
+
+    /// 轻量探测外部引用文件的实时状态（不读取文件内容，仅做元数据 `stat`）。
+    ///
+    /// - 托管素材返回 `Ok(None)`；
+    /// - 来源已移除时返回 `status = "removed"` 且不可打开目录；
+    /// - 文件缺失但父目录或来源根目录仍在时，`can_reveal_directory = true`。
+    pub fn probe_reference(&self, item_id: &str) -> Result<Option<ReferenceProbe>, AppError> {
+        let Some(asset) = self.library.external_asset_for_item(item_id)? else {
+            return Ok(None);
+        };
+        let source = self.library.get_import_source(&asset.source_id)?;
+        let (source_path, source_status) = match source {
+            Some(source) => (source.root_path, source.status),
+            None => (String::new(), crate::SourceStatus::Removed),
+        };
+
+        if source_status == crate::SourceStatus::Removed {
+            return Ok(Some(ReferenceProbe {
+                source_id: asset.source_id,
+                source_path,
+                relative_path: asset.relative_path,
+                status: "removed".into(),
+                persisted_status: asset.source_status,
+                last_indexed_at: asset.indexed_at,
+                can_reveal_directory: false,
+            }));
+        }
+
+        if validate_relative_path(&asset.relative_path).is_err() {
+            return Ok(Some(ReferenceProbe {
+                source_id: asset.source_id,
+                source_path,
+                relative_path: asset.relative_path,
+                status: "missing".into(),
+                persisted_status: asset.source_status,
+                last_indexed_at: asset.indexed_at,
+                can_reveal_directory: false,
+            }));
+        }
+
+        let root = PathBuf::from(&source_path);
+        let canonical_root = match fs::canonicalize(&root) {
+            Ok(dir) if dir.is_dir() => dir,
+            Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+                return Ok(Some(ReferenceProbe {
+                    source_id: asset.source_id,
+                    source_path,
+                    relative_path: asset.relative_path,
+                    status: "permission_denied".into(),
+                    persisted_status: asset.source_status,
+                    last_indexed_at: asset.indexed_at,
+                    can_reveal_directory: false,
+                }));
+            }
+            _ => {
+                return Ok(Some(ReferenceProbe {
+                    source_id: asset.source_id,
+                    source_path,
+                    relative_path: asset.relative_path,
+                    status: "missing".into(),
+                    persisted_status: asset.source_status,
+                    last_indexed_at: asset.indexed_at,
+                    can_reveal_directory: false,
+                }));
+            }
+        };
+
+        let candidate = canonical_root.join(&asset.relative_path);
+        let status = match probe_candidate_file(&canonical_root, &candidate) {
+            Ok(()) => "available",
+            Err(ProbeError::PermissionDenied) => "permission_denied",
+            Err(ProbeError::Missing) => "missing",
+        };
+        let can_reveal_directory =
+            nearest_existing_directory(&canonical_root, &candidate).is_some();
+
+        Ok(Some(ReferenceProbe {
+            source_id: asset.source_id,
+            source_path,
+            relative_path: asset.relative_path,
+            status: status.into(),
+            persisted_status: asset.source_status,
+            last_indexed_at: asset.indexed_at,
+            can_reveal_directory,
+        }))
+    }
+
+    /// 探测外部引用状态并按需回写 `external_assets.source_status`，返回 `(快照, 是否变化)`。
+    pub fn sync_reference_status(
+        &self,
+        item_id: &str,
+    ) -> Result<Option<(ReferenceProbe, bool)>, AppError> {
+        let Some(probe) = self.probe_reference(item_id)? else {
+            return Ok(None);
+        };
+        let persistable = matches!(
+            probe.status.as_str(),
+            "available" | "missing" | "permission_denied"
+        );
+        let changed = persistable && probe.status != probe.persisted_status;
+        if changed {
+            self.library
+                .set_external_asset_status(item_id, &probe.status)?;
+        }
+        Ok(Some((probe, changed)))
+    }
+
+    /// 解析「打开所在目录」的目标目录：文件存在时取其父目录；文件缺失时向上退回到
+    /// 来源根目录内最近一个仍存在的目录，方便用户找回被移动的文件。
+    pub fn resolve_reveal_directory(&self, item_id: &str) -> Result<PathBuf, AppError> {
+        let Some(asset) = self.library.external_asset_for_item(item_id)? else {
+            return Err(AppError::InvalidInput("该素材不是引用文件".into()));
+        };
+        let Some(source) = self.library.get_import_source(&asset.source_id)? else {
+            return Err(AppError::FileMissing(asset.relative_path));
+        };
+        if source.status == crate::SourceStatus::Removed {
+            return Err(AppError::FileMissing(asset.relative_path));
+        }
+        validate_relative_path(&asset.relative_path)?;
+        let root = PathBuf::from(&source.root_path);
+        let canonical_root =
+            fs::canonicalize(&root).map_err(|err| map_read_error(&root, err))?;
+        if !canonical_root.is_dir() {
+            return Err(AppError::FileMissing(source.root_path));
+        }
+        let candidate = canonical_root.join(&asset.relative_path);
+        nearest_existing_directory(&canonical_root, &candidate)
+            .ok_or(AppError::FileMissing(source.root_path))
+    }
+}
+
+enum ProbeError {
+    Missing,
+    PermissionDenied,
+}
+
+fn probe_candidate_file(canonical_root: &Path, candidate: &Path) -> Result<(), ProbeError> {
+    let metadata = match fs::symlink_metadata(candidate) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+            return Err(ProbeError::PermissionDenied);
+        }
+        Err(_) => return Err(ProbeError::Missing),
+    };
+    if metadata.file_type().is_symlink() || is_windows_reparse_point(&metadata) || !metadata.is_file() {
+        return Err(ProbeError::Missing);
+    }
+    let canonical = match fs::canonicalize(candidate) {
+        Ok(path) => path,
+        Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+            return Err(ProbeError::PermissionDenied);
+        }
+        Err(_) => return Err(ProbeError::Missing),
+    };
+    if !canonical.starts_with(canonical_root) {
+        return Err(ProbeError::Missing);
+    }
+    Ok(())
+}
+
+/// 从 `candidate` 的父目录起逐级向上查找仍位于 `canonical_root` 内的最近存在目录。
+fn nearest_existing_directory(canonical_root: &Path, candidate: &Path) -> Option<PathBuf> {
+    let mut current = candidate.parent();
+    while let Some(dir) = current {
+        if let Ok(meta) = fs::symlink_metadata(dir) {
+            if !meta.file_type().is_symlink()
+                && !is_windows_reparse_point(&meta)
+                && meta.is_dir()
+            {
+                if let Ok(canonical) = fs::canonicalize(dir) {
+                    if canonical.starts_with(canonical_root) {
+                        return Some(canonical);
+                    }
+                }
+            }
+        }
+        if dir == canonical_root {
+            break;
+        }
+        current = dir.parent();
+    }
+    None
+}
+
+fn is_windows_reparse_point(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = metadata;
+        false
     }
 }
 

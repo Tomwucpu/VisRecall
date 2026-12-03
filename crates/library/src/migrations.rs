@@ -38,6 +38,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
         include_str!("../migrations/0010_unified_cloud_parse_policy.sql"),
     ),
     (11, include_str!("../migrations/0011_drop_ocr_boxes.sql")),
+    (12, include_str!("../migrations/0012_prune_orphan_tags.sql")),
 ];
 
 const MIGRATIONS_TABLE: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (\n  version INTEGER PRIMARY KEY,\n  applied_at INTEGER NOT NULL\n)";
@@ -375,6 +376,47 @@ mod tests {
             )
             .unwrap();
         assert_eq!(ai_allowed, 1);
+    }
+
+    /// 0012：一次性清理存量 0 关联标签（手动与自动），保留仍有关联的标签。
+    #[test]
+    fn migration_0012_prunes_existing_orphan_tags() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut conn = open_file_db(dir.path());
+        conn.execute_batch(MIGRATIONS_TABLE).unwrap();
+        for (version, sql) in MIGRATIONS.iter().take(11) {
+            conn.execute_batch(sql).unwrap();
+            conn.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+                params![version, now_millis()],
+            )
+            .unwrap();
+        }
+        insert_item(&conn, "item-1");
+        conn.execute(
+            "INSERT INTO tags (id, name, source, created_at) VALUES
+               ('t-keep', 'keep', 'manual', 0),
+               ('t-orphan-manual', 'zero-manual', 'manual', 0),
+               ('t-orphan-auto', 'zero-auto', 'auto', 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO item_tags (item_id, tag_id, origin, created_at)
+             VALUES ('item-1', 't-keep', 'manual', 0)",
+            [],
+        )
+        .unwrap();
+
+        apply(&mut conn, dir.path()).unwrap();
+
+        let mut stmt = conn.prepare("SELECT id FROM tags ORDER BY id").unwrap();
+        let remaining: Vec<String> = stmt
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(remaining, vec!["t-keep".to_string()]);
     }
 
     #[test]

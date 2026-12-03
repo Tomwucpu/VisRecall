@@ -121,10 +121,11 @@ export type AppStatus = {
 	restartRequired: boolean,
 };
 
-/**  批量删除结果：成功/失败条数（`NotFound` 计入成功，保证重试幂等）。 */
+/**  批量删除结果：成功/失败条数与实际删除的 id（`NotFound` 计入成功，保证重试幂等）。 */
 export type BatchDeleteReportDto = {
 	deleted: number,
 	failed: number,
+	deletedIds: string[],
 };
 
 /**  详情面板的额外内容。 */
@@ -376,6 +377,11 @@ export type ItemDto_Deserialize = {
 	primaryColor?: string | null,
 	/**  卡片缩略区的文本预览（文本原文 / 链接 URL 的前 160 字符）；图片或读不到为 `null`。 */
 	preview?: string | null,
+	/**
+	 *  外部引用资产的已知状态（`available`/`missing`/`permission_denied`/`changed`/`removed`）；
+	 *  托管素材为 `null`。
+	 */
+	referenceStatus?: string | null,
 };
 
 /**  列表/详情共用的素材 DTO；`thumb_url` 只在存在缩略图时由后端拼接。 */
@@ -398,6 +404,11 @@ export type ItemDto_Serialize = {
 	primaryColor: string | null,
 	/**  卡片缩略区的文本预览（文本原文 / 链接 URL 的前 160 字符）；图片或读不到为 `null`。 */
 	preview: string | null,
+	/**
+	 *  外部引用资产的已知状态（`available`/`missing`/`permission_denied`/`changed`/`removed`）；
+	 *  托管素材为 `null`。
+	 */
+	referenceStatus: string | null,
 };
 
 /**  界面筛选条的结构化条件；组内 OR、组间 AND，空数组表示该维度不限制。 */
@@ -584,6 +595,7 @@ export type ReferenceInfoDto_Deserialize = {
 	relativePath: string,
 	status: string,
 	lastIndexedAt?: number | null,
+	canRevealDirectory: boolean,
 };
 
 export type ReferenceInfoDto_Serialize = {
@@ -592,6 +604,7 @@ export type ReferenceInfoDto_Serialize = {
 	relativePath: string,
 	status: string,
 	lastIndexedAt: number | null,
+	canRevealDirectory: boolean,
 };
 
 /**  库迁移结果：必须重启才生效。 */

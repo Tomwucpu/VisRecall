@@ -77,6 +77,9 @@ pub struct ItemDto {
     pub primary_color: Option<String>,
     /// 卡片缩略区的文本预览（文本原文 / 链接 URL 的前 160 字符）；图片或读不到为 `null`。
     pub preview: Option<String>,
+    /// 外部引用资产的已知状态（`available`/`missing`/`permission_denied`/`changed`/`removed`）；
+    /// 托管素材为 `null`。
+    pub reference_status: Option<String>,
 }
 
 impl From<visrecall_domain::Item> for ItemDto {
@@ -103,6 +106,7 @@ impl From<visrecall_domain::Item> for ItemDto {
             // 预览要读原文文件，`From<Item>` 拿不到库；由返回卡片的命令用
             // [`dto_with_preview`] 补填。
             preview: None,
+            reference_status: item.reference_status,
         }
     }
 }
@@ -473,6 +477,7 @@ pub struct ReferenceInfoDto {
     pub relative_path: String,
     pub status: String,
     pub last_indexed_at: Option<i64>,
+    pub can_reveal_directory: bool,
 }
 
 /// 详情聚合结果。
@@ -670,19 +675,26 @@ pub async fn get_item_ext(app: tauri::AppHandle, id: String) -> Result<ItemDetai
             .map(ItemDetailDto::from)
             .map_err(|err| ApiError::from(&err))?;
         let library = core.library().map_err(ApiError::from)?;
-        if let Some(asset) = library
-            .external_asset_for_item(&id)
+        if let Some((probe, changed)) = visrecall_library::AssetReader::new(library)
+            .sync_reference_status(&id)
             .map_err(|err| ApiError::from(&err))?
         {
-            let source = library
-                .get_import_source(&asset.source_id)
-                .map_err(|err| ApiError::from(&err))?;
+            if changed {
+                core.sink().emit(AppEvent::ItemUpdated(
+                    visrecall_app_core::events::ItemUpdatedEvent {
+                        id: id.clone(),
+                        fields: vec!["referenceStatus".into()],
+                    },
+                ));
+            }
+            detail.item.reference_status = Some(probe.status.clone());
             detail.extras.reference = Some(ReferenceInfoDto {
-                source_id: asset.source_id,
-                source_path: source.map(|source| source.root_path).unwrap_or_default(),
-                relative_path: asset.relative_path,
-                status: asset.source_status,
-                last_indexed_at: asset.indexed_at,
+                source_id: probe.source_id,
+                source_path: probe.source_path,
+                relative_path: probe.relative_path,
+                status: probe.status,
+                last_indexed_at: probe.last_indexed_at,
+                can_reveal_directory: probe.can_reveal_directory,
             });
         }
         Ok(detail)
@@ -828,12 +840,13 @@ pub async fn item_delete(app: tauri::AppHandle, id: String) -> Result<(), ApiErr
     .await
 }
 
-/// 批量删除结果：成功/失败条数（`NotFound` 计入成功，保证重试幂等）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+/// 批量删除结果：成功/失败条数与实际删除的 id（`NotFound` 计入成功，保证重试幂等）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct BatchDeleteReportDto {
     pub deleted: u64,
     pub failed: u64,
+    pub deleted_ids: Vec<String>,
 }
 
 #[tauri::command]
@@ -866,6 +879,7 @@ pub async fn item_delete_many(
         Ok(BatchDeleteReportDto {
             deleted: report.deleted,
             failed: report.failed,
+            deleted_ids: report.deleted_ids,
         })
     })
     .await
@@ -1670,6 +1684,7 @@ mod tests {
             content_hash: "hash".into(),
             revision: 0,
             primary_color: None,
+            reference_status: None,
         };
 
         let dto = ItemDto::from(base.clone());
@@ -1730,6 +1745,7 @@ mod tests {
                 content_hash: "hash".into(),
                 revision: 0,
                 primary_color: None,
+                reference_status: None,
             },
             extras: visrecall_app_core::DetailExtras {
                 summary: None,

@@ -940,3 +940,85 @@ fn ocr_does_not_overwrite_user_edited_text_or_boxes() {
     assert_eq!(insight.ocr_text.as_deref(), Some("我自己改的文字"));
     assert!(insight.ocr_user_edited);
 }
+
+#[test]
+fn missing_reference_text_file_preserves_fts_and_exits_parsing_without_retrying() {
+    let harness = Harness::new(FakeOcr::empty(), FakeVision::typical("摘要", &[]));
+    let source_dir = tempfile::tempdir().unwrap();
+    let file = source_dir.path().join("guide.txt");
+    std::fs::write(&file, "独特的外部架构文档关键词").unwrap();
+
+    let source = harness
+        .library
+        .create_import_source(visrecall_library::NewImportSource {
+            root_path: source_dir.path().display().to_string(),
+            include_subdirectories: true,
+            include_images: true,
+            include_text: true,
+        })
+        .unwrap();
+    let item = harness
+        .library
+        .insert_reference_item(
+            &source.id,
+            "guide.txt",
+            36,
+            1,
+            visrecall_domain::item::NewItem {
+                kind: visrecall_domain::item::ItemKind::Text,
+                captured_at: 1_700_000_000_000,
+                source_app: Some("VisRecall".into()),
+                source_title: Some("guide".into()),
+                source_url: None,
+                width: None,
+                height: None,
+                char_count: Some(12),
+                original_path: String::new(),
+                content_hash: "hash-guide".into(),
+            },
+        )
+        .unwrap();
+    harness
+        .library
+        .enqueue_stage(&item.id, STAGE_INDEX, PRIORITY_NEW)
+        .unwrap();
+
+    let handle = harness.spawn();
+    assert!(wait_until(
+        || harness.library.get_item(&item.id).unwrap().unwrap().status == ItemStatus::Ready,
+        Duration::from_secs(5)
+    ));
+    let rowid = harness.library.item_rowid(&item.id).unwrap().unwrap();
+    assert!(fts_hits(&harness, "架构文档").contains(&rowid));
+
+    // 外部文件移走后再次触发 index：不得重试 3 次，不得用空串覆盖旧 FTS，
+    // 且如果素材处于 parsing 应退出为 Failed 并标外部资产 missing。
+    std::fs::remove_file(&file).unwrap();
+    harness
+        .library
+        .update_status(&item.id, ItemStatus::Parsing, None)
+        .unwrap();
+    harness
+        .library
+        .bump_revision_and_enqueue(&item.id, STAGE_INDEX, PRIORITY_NEW)
+        .unwrap();
+
+    assert!(wait_until(
+        || job_state(&harness, &item.id, STAGE_INDEX) == Some(JobState::Failed),
+        Duration::from_secs(5)
+    ));
+    handle.shutdown();
+
+    let jobs = harness
+        .library
+        .jobs_for_stage(&item.id, STAGE_INDEX)
+        .unwrap();
+    assert_eq!(jobs[0].attempts, 1, "FILE_MISSING 应立即终态失败，不退避重试");
+    let stored = harness.library.get_item(&item.id).unwrap().unwrap();
+    assert_eq!(stored.status, ItemStatus::Failed);
+    assert_eq!(stored.reference_status.as_deref(), Some("missing"));
+    assert!(
+        fts_hits(&harness, "架构文档").contains(&rowid),
+        "原文件缺失时不得清空既有 FTS 索引"
+    );
+}

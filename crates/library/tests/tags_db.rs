@@ -90,7 +90,7 @@ fn tag_add_on_missing_item_is_not_found() {
 }
 
 #[test]
-fn detaching_manual_tag_keeps_tag_row() {
+fn detaching_last_manual_tag_prunes_tag_row_without_suppression() {
     let (_dir, lib) = library();
     let item = lib.insert_item(new_item(1)).unwrap();
     let chip = lib.tag_add(&item.id, "待读").unwrap();
@@ -98,8 +98,8 @@ fn detaching_manual_tag_keeps_tag_row() {
     lib.tag_detach(&item.id, &chip.tag.id).unwrap();
 
     assert!(lib.tags_for_item(&item.id).unwrap().is_empty());
-    // 手动标签保留（可复用、可作为输入建议）。
-    assert_eq!(count_tags(&lib), 1);
+    // 关联归 0 后手动标签同样自动清理，且不写自动标签抑制记录。
+    assert_eq!(count_tags(&lib), 0);
     assert!(lib
         .suppressed_tag_names_for_test(&item.id)
         .unwrap()

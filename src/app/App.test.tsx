@@ -72,14 +72,65 @@ const commands = vi.hoisted(() => ({
       extras: { summary: null, bodyText: null, originalUrl: null, tags: [] },
     })),
     noteSet: vi.fn(async () => undefined),
-    tagsList: vi.fn(async () => []),
+    tagsList: vi.fn(
+      async (): Promise<
+        { id: string; name: string; auto: boolean; hue: string | null; itemCount: number }[]
+      > => [],
+    ),
     tagAdd: vi.fn(async () => ({ id: "t1", name: "work", auto: false, hue: null, itemCount: 1 })),
     tagDetach: vi.fn(async () => undefined),
     tagRename: vi.fn(async () => undefined),
     tagDelete: vi.fn(async () => 0),
     copyItemOriginal: vi.fn(async () => undefined),
     itemDelete: vi.fn(async () => undefined),
-    itemDeleteMany: vi.fn(async () => ({ deleted: 1, failed: 0 })),
+    itemDeleteMany: vi.fn(async (ids: string[]) => ({
+      deleted: ids.length,
+      failed: 0,
+      deletedIds: ids,
+    })),
+    searchItems: vi.fn(async () => ({
+      queryId: "q1",
+      parsed: {
+        time: null,
+        app: null,
+        color: [],
+        chart: null,
+        contentKind: null,
+        hasFormula: null,
+        tags: [],
+        semanticText: "",
+        chips: [],
+        softChips: [],
+        facetWords: [],
+      },
+      semanticUsed: false,
+      tookMs: 5,
+      total: 1,
+      hits: [
+        {
+          item: {
+            id: "item-1",
+            kind: "image",
+            status: "ready",
+            capturedAt: 1_700_000_000_000,
+            sourceApp: "chrome.exe",
+            sourceTitle: "第一条素材",
+            title: null,
+            sourceUrl: null,
+            width: 800,
+            height: 500,
+            charCount: null,
+            note: "",
+            thumbUrl: null,
+            primaryColor: null,
+            preview: null,
+            referenceStatus: null,
+          },
+          score: 1,
+          explanation: { filters: [], facets: [], terms: ["第一条"], semantic: false },
+        },
+      ],
+    })),
     itemRename: vi.fn(async (id: string) => ({
       id,
       kind: "image",
@@ -361,4 +412,65 @@ test("keeps previous cards visible while a filter query is loading", async () =>
   expect(screen.queryByText("正在加载素材…")).not.toBeInTheDocument();
 
   resolveFiltered?.();
+});
+
+test("single-deleting an item in search mode removes it immediately without leaving a remnant", async () => {
+  renderApp();
+  await screen.findByRole("button", { name: /第一条素材/ });
+
+  fireEvent.change(screen.getByRole("searchbox", { name: "搜索素材" }), {
+    target: { value: "第一条" },
+  });
+  await waitFor(() => {
+    expect(commands.searchItems).toHaveBeenCalled();
+  });
+
+  fireEvent.click(await screen.findByRole("button", { name: /第一条素材/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "删除素材" }));
+  fireEvent.click(screen.getByRole("button", { name: "彻底删除" }));
+
+  await waitFor(() => {
+    expect(commands.itemDelete).toHaveBeenCalledWith("item-1");
+  });
+  await waitFor(() => {
+    expect(screen.queryByRole("button", { name: /第一条素材/ })).not.toBeInTheDocument();
+  });
+});
+
+test("syncs active tag filter when a tag is renamed or pruned from the tag cloud", async () => {
+  commands.tagsList.mockResolvedValue([
+    { id: "t1", name: "work", auto: false, hue: "jade", itemCount: 1 },
+  ]);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <App />
+    </QueryClientProvider>,
+  );
+
+  // 点击侧栏标签激活筛选。
+  const pill = (await screen.findByText("work")).closest(".tag-pill") as HTMLElement;
+  fireEvent.click(pill);
+  expect(await screen.findByRole("button", { name: "移除筛选 #work" })).toBeInTheDocument();
+
+  // 重命名标签后，活跃筛选同步更新为新标签名。
+  commands.tagsList.mockResolvedValue([
+    { id: "t1", name: "job", auto: false, hue: "jade", itemCount: 1 },
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: "标签操作 work" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "重命名" }));
+  const input = screen.getByLabelText("重命名标签 work");
+  fireEvent.change(input, { target: { value: "job" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: "移除筛选 #job" })).toBeInTheDocument();
+  });
+
+  // 标签因最后一条素材删除自动归 0 消失后，失效筛选 chip 自动移除。
+  commands.tagsList.mockResolvedValue([]);
+  await client.invalidateQueries({ queryKey: ["tags"] });
+  await waitFor(() => {
+    expect(screen.queryByRole("button", { name: "移除筛选 #job" })).not.toBeInTheDocument();
+  });
 });

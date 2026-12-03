@@ -39,6 +39,34 @@ export function useItemFilters() {
     setState((current) => ({ ...current, tags: toggleValue(current.tags, tag) }));
   }, []);
 
+  /** 标签重命名时同步替换当前活跃筛选中的旧名称（不打断筛选）。 */
+  const replaceTag = useCallback((oldName: string, newName: string) => {
+    setState((current) => {
+      if (!current.tags.includes(oldName)) {
+        return current;
+      }
+      const next: string[] = [];
+      for (const tag of current.tags) {
+        const mapped = tag === oldName ? newName : tag;
+        if (!next.includes(mapped)) {
+          next.push(mapped);
+        }
+      }
+      return { ...current, tags: next };
+    });
+  }, []);
+
+  /** 标签归 0 自动清理或被删除后，自动移出已不存在的活跃标签筛选。 */
+  const pruneTags = useCallback((validNames: ReadonlySet<string>) => {
+    setState((current) => {
+      if (current.tags.length === 0) {
+        return current;
+      }
+      const kept = current.tags.filter((tag) => validNames.has(tag));
+      return kept.length === current.tags.length ? current : { ...current, tags: kept };
+    });
+  }, []);
+
   /** 选预设；`null` 表示清掉时间条件。 */
   const choosePreset = useCallback((preset: TimePreset | null) => {
     if (preset === null) {
@@ -104,6 +132,8 @@ export function useItemFilters() {
     toggleKind,
     toggleStatus,
     toggleTag,
+    replaceTag,
+    pruneTags,
     choosePreset,
     setCustomDates,
     removeChip,

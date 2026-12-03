@@ -204,3 +204,95 @@ fn import_source_reuses_source_for_trailing_separator() {
     assert_eq!(second.id, first.id);
     assert_eq!(second.root_path, plain);
 }
+
+#[test]
+fn sync_reference_status_and_reveal_directory_handle_moved_files_and_removed_sources() {
+    let library_dir = tempfile::tempdir().unwrap();
+    let source_dir = tempfile::tempdir().unwrap();
+    let nested = source_dir.path().join("sub").join("deep");
+    std::fs::create_dir_all(&nested).unwrap();
+    let file = nested.join("note.txt");
+    std::fs::write(&file, "外部内容").unwrap();
+
+    let library = Library::open(library_dir.path().to_path_buf()).unwrap();
+    let source = library
+        .create_import_source(NewImportSource {
+            root_path: source_dir.path().display().to_string(),
+            include_subdirectories: true,
+            include_images: true,
+            include_text: true,
+        })
+        .unwrap();
+    let item = library
+        .insert_reference_item(&source.id, "sub/deep/note.txt", 12, 1, new_text())
+        .unwrap();
+
+    let reader = AssetReader::new(&library);
+    let (probe, changed) = reader.sync_reference_status(&item.id).unwrap().unwrap();
+    assert_eq!(probe.status, "available");
+    assert!(!changed);
+    assert!(probe.can_reveal_directory);
+    assert_eq!(
+        reader.resolve_reveal_directory(&item.id).unwrap(),
+        nested.canonicalize().unwrap()
+    );
+
+    // 仅文件被移走：状态实时翻为 missing，但父目录仍在，仍可打开所在目录。
+    std::fs::remove_file(&file).unwrap();
+    let (probe, changed) = reader.sync_reference_status(&item.id).unwrap().unwrap();
+    assert_eq!(probe.status, "missing");
+    assert!(changed);
+    assert!(probe.can_reveal_directory);
+    assert_eq!(
+        reader.resolve_reveal_directory(&item.id).unwrap(),
+        nested.canonicalize().unwrap()
+    );
+    assert_eq!(
+        library.get_item(&item.id).unwrap().unwrap().reference_status.as_deref(),
+        Some("missing")
+    );
+
+    // 子目录也被删后，退回到最近存在的上级目录（来源根目录）。
+    std::fs::remove_dir_all(source_dir.path().join("sub")).unwrap();
+    assert_eq!(
+        reader.resolve_reveal_directory(&item.id).unwrap(),
+        source_dir.path().canonicalize().unwrap()
+    );
+
+    // 停用来源并保留索引：状态统一显示 removed，且不再允许打开目录。
+    library.remove_import_source(&source.id, false).unwrap();
+    let (probe, changed) = reader.sync_reference_status(&item.id).unwrap().unwrap();
+    assert_eq!(probe.status, "removed");
+    assert!(!changed);
+    assert!(!probe.can_reveal_directory);
+    assert!(reader.resolve_reveal_directory(&item.id).is_err());
+    assert_eq!(
+        library.get_item(&item.id).unwrap().unwrap().reference_status.as_deref(),
+        Some("removed")
+    );
+}
+
+#[test]
+fn removing_source_with_items_prunes_orphan_tags() {
+    let library_dir = tempfile::tempdir().unwrap();
+    let source_dir = tempfile::tempdir().unwrap();
+    std::fs::write(source_dir.path().join("a.txt"), "hello").unwrap();
+
+    let library = Library::open(library_dir.path().to_path_buf()).unwrap();
+    let source = library
+        .create_import_source(NewImportSource {
+            root_path: source_dir.path().display().to_string(),
+            include_subdirectories: true,
+            include_images: true,
+            include_text: true,
+        })
+        .unwrap();
+    let item = library
+        .insert_reference_item(&source.id, "a.txt", 5, 1, new_text())
+        .unwrap();
+    library.tag_add(&item.id, "外部标签").unwrap();
+    assert_eq!(library.tags_list().unwrap().len(), 1);
+
+    library.remove_import_source(&source.id, true).unwrap();
+    assert!(library.tags_list().unwrap().is_empty());
+}

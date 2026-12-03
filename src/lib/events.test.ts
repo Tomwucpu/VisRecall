@@ -157,10 +157,12 @@ test("list events invalidate lists without clearing cached pages", async () => {
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ["tags"] });
   expect(reset).not.toHaveBeenCalled();
 
-  // 删素材可能留下孤儿文件，统计要重扫。
+  // 删素材可能留下孤儿文件，统计、标签云与来源计数都要重扫。
   invalidate.mockClear();
   emit("item_deleted", { id: "abc" });
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ["orphans"] });
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ["tags"] });
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ["import-sources"] });
   expect(reset).not.toHaveBeenCalled();
 
   cleanup();
@@ -246,19 +248,26 @@ test("item_deleted removes only that card from cached pages", async () => {
   cleanup();
 });
 
-test("批量删除后刷新两个列表和相关统计", async () => {
+test("批量删除后刷新两个列表和相关统计，并按 deletedIds 立即移除缓存卡片", async () => {
   const { client, reset, invalidate } = makeClient();
+  client.setQueryData<Pages>(["items"], {
+    pages: [[card("a"), card("b"), card("keep")]],
+    pageParams: [null],
+  });
   const cleanup = subscribeAppEvents(client);
   await flush();
 
-  emit("items_deleted", { deleted: 2, failed: 1 });
+  emit("items_deleted", { deleted: 2, failed: 1, deletedIds: ["a", "b"] });
 
+  const data = client.getQueryData<Pages>(["items"])!;
+  expect(data.pages.flat().map((item) => item.id)).toEqual(["keep"]);
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ["items"] });
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ["items-filtered"] });
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ["usage"] });
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ["orphans"] });
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ["purge-preview"] });
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ["tags"] });
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ["import-sources"] });
   expect(reset).not.toHaveBeenCalled();
 
   cleanup();

@@ -97,8 +97,8 @@ fn delete_item_removes_row_file_thumb_and_jobs() {
     assert!(lib.get_item(&item.id).unwrap().is_none());
     assert_eq!(count_rows(&lib, "items"), 0);
     assert!(lib.tags_for_item(&item.id).unwrap().is_empty());
-    // 标签仍在（手动），但关联已随素材删除而级联清空。
-    assert_eq!(lib.tags_list().unwrap()[0].item_count, 0);
+    // 最后一条关联素材删除后，不再保留 0 计数标签。
+    assert!(lib.tags_list().unwrap().is_empty());
 }
 
 #[test]

@@ -9,14 +9,20 @@ use visrecall_domain::{new_item_id, now_millis, AppError, ItemFilters};
 
 use crate::db::{db_error, Library};
 
-/// 读取列（表别名 `i`）：`primary_color` 来自 `insights` 的 LEFT JOIN（P3-R10）。
+/// 读取列（表别名 `i`）：`primary_color` 来自 `insights`，`reference_status` 来自外部引用表。
 const COLUMNS: &str =
     "i.id, i.kind, i.status, i.captured_at, i.source_app, i.source_title, i.source_url, \
                        i.width, i.height, i.char_count, i.original_path, i.thumb_path, i.note, \
-                       i.content_hash, i.revision, ins.primary_color, i.title";
+                       i.content_hash, i.revision, ins.primary_color, i.title, \
+                       CASE WHEN e.item_id IS NULL THEN NULL \
+                            WHEN s.status = 'removed' THEN 'removed' \
+                            ELSE e.source_status END";
 
-/// 读取来源：素材 + 解析结果（可能没有 insights 行）。
-const FROM: &str = "items i LEFT JOIN insights ins ON ins.item_id = i.id";
+/// 读取来源：素材 + 解析结果 + 外部引用状态（可能没有 insights / external_assets 行）。
+const FROM: &str = "items i \
+                    LEFT JOIN insights ins ON ins.item_id = i.id \
+                    LEFT JOIN external_assets e ON e.item_id = i.id \
+                    LEFT JOIN import_sources s ON s.id = e.source_id";
 
 /// 备注长度上限（按字符计，不是字节）。
 pub const MAX_NOTE_CHARS: usize = 10_000;
@@ -69,6 +75,7 @@ impl Library {
             content_hash: new.content_hash,
             revision: 0,
             primary_color: None,
+            reference_status: None,
         };
 
         let mut conn = self.conn()?;
@@ -502,6 +509,8 @@ impl Library {
             .map_err(db_error)?;
         tx.execute("DELETE FROM items WHERE id = ?1", [id])
             .map_err(db_error)?;
+        // 关联已靠外键级联删除：顺带清理不再被任何素材引用的 0 计数标签。
+        crate::tags::prune_orphan_tags_tx(&tx)?;
         tx.commit().map_err(db_error)?;
 
         Ok(Some((original_path.unwrap_or_default(), thumb_path)))
@@ -656,6 +665,7 @@ fn row_to_item_offset(row: &Row<'_>, offset: usize) -> rusqlite::Result<Item> {
         content_hash: row.get(at(13))?,
         revision: row.get(at(14))?,
         primary_color: row.get(at(15))?,
+        reference_status: row.get(at(17))?,
     })
 }
 

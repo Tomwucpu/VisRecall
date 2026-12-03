@@ -159,8 +159,7 @@ impl Library {
     /// 解除素材与标签的关联。
     ///
     /// - 自动关联被移除时写抑制记录（阶段 03 不得贴回）；
-    /// - `source='auto'` 且已无任何关联的标签一并删除（自动标签的寿命跟随关联）；
-    ///   手动标签保留，便于复用与输入建议。
+    /// - 无论自动还是手动标签，只要已无任何关联就一并删除，避免侧栏和库里留下 0 计数僵尸标签。
     pub fn tag_detach(&self, item_id: &str, tag_id: &str) -> Result<(), AppError> {
         let mut conn = self.conn()?;
         let tx = conn.transaction().map_err(db_error)?;
@@ -196,7 +195,7 @@ impl Library {
 
         tx.execute(
             "DELETE FROM tags
-             WHERE id = ?1 AND source = 'auto'
+             WHERE id = ?1
                AND NOT EXISTS (SELECT 1 FROM item_tags WHERE tag_id = ?1)",
             [tag_id],
         )
@@ -409,6 +408,18 @@ impl Library {
     }
 }
 
+/// 清理事务内已无任何素材关联的标签（无论自动还是手动），返回删除条数。
+pub(crate) fn prune_orphan_tags_tx(tx: &rusqlite::Transaction<'_>) -> Result<u64, AppError> {
+    let removed = tx
+        .execute(
+            "DELETE FROM tags
+             WHERE NOT EXISTS (SELECT 1 FROM item_tags it WHERE it.tag_id = tags.id)",
+            [],
+        )
+        .map_err(db_error)?;
+    Ok(removed as u64)
+}
+
 fn row_to_tag(row: &Row<'_>) -> rusqlite::Result<Tag> {
     Ok(Tag {
         id: row.get(0)?,
@@ -469,20 +480,16 @@ mod tests {
     }
 
     #[test]
-    fn deleting_item_row_cascades_item_tags() {
+    fn deleting_item_row_cascades_item_tags_and_prunes_orphan_tags() {
         let (_dir, lib) = library();
         let item = lib.insert_item(image_item(1)).unwrap();
         lib.tag_add(&item.id, "work").unwrap();
+        lib.attach_auto_tag_for_test(&item.id, "receipt").unwrap();
 
-        let conn = lib.conn().unwrap();
-        conn.execute("DELETE FROM items WHERE id = ?1", [&item.id])
-            .unwrap();
-        drop(conn);
+        lib.delete_item(&item.id).unwrap();
 
         assert!(lib.tags_for_item(&item.id).unwrap().is_empty());
-        // 关联被级联清空，标签本身（手动）保留但计数归零。
-        let cloud = lib.tags_list().unwrap();
-        assert_eq!(cloud.len(), 1);
-        assert_eq!(cloud[0].item_count, 0);
+        // 删除最后一条关联素材后，手动和自动标签均不再保留 0 计数行。
+        assert!(lib.tags_list().unwrap().is_empty());
     }
 }

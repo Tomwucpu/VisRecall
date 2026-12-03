@@ -3,9 +3,11 @@ import { api } from "../../lib/api";
 import { errorCode, errorMessage } from "../../lib/errors";
 import {
   copyLabel,
+  fileMissingMessage,
   formatAbsoluteTime,
   formatRelativeTime,
   kindLabel,
+  referenceAlertLabel,
   statusLabel,
   statusTone,
 } from "../../lib/format";
@@ -37,6 +39,8 @@ export type ItemCardData = {
    * 由后端列表接口填充；图片素材与读不到原文时为 `null`，回退到类型占位。
    */
   preview?: string | null;
+  /** 外部引用已知状态（`available`/`missing`/`permission_denied`/`removed`）；托管素材为空。 */
+  referenceStatus?: string | null;
 };
 
 type Props = {
@@ -90,6 +94,7 @@ function ItemCardImpl({
 
   const thumbSrc = item.thumbUrl !== null && !failed ? item.thumbUrl : null;
   const preview = item.preview ?? "";
+  const referenceAlert = referenceAlertLabel(item.referenceStatus);
   const busy = item.status === "parsing" || item.status === "pending";
   const hueStyle = { "--hue": item.hue ?? "var(--hue-ash)" } as CSSProperties;
   const interactive = selectionMode ? onToggleSelect !== undefined : onOpen !== undefined;
@@ -117,7 +122,7 @@ function ItemCardImpl({
       // 与详情页同一套错误码文案：把「文件没了 / 剪贴板被占用」说清楚。
       const code = errorCode(error);
       if (code === "FILE_MISSING") {
-        pushToast("原图文件缺失", "error");
+        pushToast(fileMissingMessage(item.kind), "error");
       } else if (code === "CLIPBOARD_BUSY") {
         pushToast("剪贴板被占用，请重试", "error");
       } else {
@@ -182,8 +187,12 @@ function ItemCardImpl({
             )}
           </span>
         )}
-        {showsBadge(item.status) && (
-          <span className={badgeClass(item.status)}>{statusLabel(item.status)}</span>
+        {referenceAlert !== null ? (
+          <span className="badge failed">{referenceAlert}</span>
+        ) : (
+          showsBadge(item.status) && (
+            <span className={badgeClass(item.status)}>{statusLabel(item.status)}</span>
+          )
         )}
         {!selectionMode && (
           <button

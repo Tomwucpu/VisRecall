@@ -190,3 +190,14 @@ test("素材类型未知时显示中文占位和类型徽标", () => {
   expect(screen.getAllByText("未知类型")).toHaveLength(2);
   expect(screen.queryByText("video")).not.toBeInTheDocument();
 });
+
+test("shows reference warning badge when an external reference is missing or removed", () => {
+  const { rerender } = render(
+    <ItemCard item={{ ...base, status: "ready", referenceStatus: "missing" }} />,
+  );
+  expect(screen.getByText("文件缺失")).toHaveClass("badge", "failed");
+
+  rerender(<ItemCard item={{ ...base, status: "pending", referenceStatus: "removed" }} />);
+  expect(screen.getByText("来源已移除")).toHaveClass("badge", "failed");
+  expect(screen.queryByText("待解析")).not.toBeInTheDocument();
+});

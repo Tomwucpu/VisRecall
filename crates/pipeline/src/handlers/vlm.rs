@@ -113,8 +113,10 @@ impl JobHandler for VlmHandler {
                     tags = result.tags;
                 }
                 Err(err) => {
-                    // 配置错误或最后一次尝试：素材进 pending（OCR 摘录已占位，可重试）
-                    let terminal = err.is_config_error() || ctx.is_final_attempt();
+                    // 配置错误、文件缺失或最后一次尝试：素材进 pending（OCR 摘录已占位，可重试）
+                    let terminal = err.is_config_error()
+                        || matches!(err, AppError::FileMissing(_))
+                        || ctx.is_final_attempt();
                     if terminal {
                         if let Err(update_err) =
                             ctx.library

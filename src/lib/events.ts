@@ -90,6 +90,17 @@ function itemIdOf(payload: unknown): string | null {
   return null;
 }
 
+function deletedIdsOf(payload: unknown): string[] | null {
+  if (typeof payload === "object" && payload !== null) {
+    const ids = (payload as { deletedIds?: unknown }).deletedIds;
+    if (Array.isArray(ids)) {
+      const valid = ids.filter((value): value is string => typeof value === "string" && value !== "");
+      return valid.length > 0 ? valid : null;
+    }
+  }
+  return null;
+}
+
 /**
  * 终态事件里的任务快照与失败明细。
  *
@@ -173,6 +184,12 @@ function subscribe(
     void client.invalidateQueries({ queryKey: ["items-filtered"] });
   };
 
+  /** 取消在途列表请求，防止删除前发出的旧分页响应把已删卡片写回缓存。 */
+  const cancelLists = () => {
+    void client.cancelQueries({ queryKey: queryKeys.items });
+    void client.cancelQueries({ queryKey: ["items-filtered"] });
+  };
+
   /** 筛选视图的成员可能因状态/标签/删除变化：只重取当前活跃的筛选列表。 */
   const invalidateFilteredLists = () => {
     void client.invalidateQueries({ queryKey: ["items-filtered"] });
@@ -246,24 +263,36 @@ function subscribe(
     }
 
     if (name === "item_deleted") {
+      cancelLists();
       const id = itemIdOf(payload);
       if (id !== null) {
-        // 已删除的项不该出现在任何已缓存列表里：直接移除，不重取分页。
+        // 已删除的项不该出现在任何已缓存列表里：先取消在途旧请求再直接移除，不重取分页。
         removeItemsEverywhere(client, new Set([id]));
+        client.removeQueries({ queryKey: queryKeys.detail(id) });
       }
       void client.invalidateQueries({ queryKey: queryKeys.usage });
       void client.invalidateQueries({ queryKey: queryKeys.orphans });
       void client.invalidateQueries({ queryKey: queryKeys.purgePreview });
+      void client.invalidateQueries({ queryKey: queryKeys.tags });
+      void client.invalidateQueries({ queryKey: queryKeys.importSources });
       return;
     }
 
     if (name === "items_deleted") {
-      // 批量删除：载荷只有计数，没有 ids；按列表失效兜底（数据保留，不会闪白）。
+      cancelLists();
+      const ids = deletedIdsOf(payload);
+      if (ids !== null) {
+        removeItemsEverywhere(client, new Set(ids));
+        for (const id of ids) {
+          client.removeQueries({ queryKey: queryKeys.detail(id) });
+        }
+      }
       invalidateLists();
       void client.invalidateQueries({ queryKey: queryKeys.usage });
       void client.invalidateQueries({ queryKey: queryKeys.orphans });
       void client.invalidateQueries({ queryKey: queryKeys.purgePreview });
       void client.invalidateQueries({ queryKey: queryKeys.tags });
+      void client.invalidateQueries({ queryKey: queryKeys.importSources });
       return;
     }
 
@@ -279,6 +308,10 @@ function subscribe(
       }
       if (name === "items_reset" || name === "items_pruned") {
         void client.invalidateQueries({ queryKey: queryKeys.tags });
+        void client.invalidateQueries({ queryKey: queryKeys.importSources });
+      }
+      if (name === "items_reset") {
+        client.removeQueries({ queryKey: ["detail"] });
       }
       return;
     }

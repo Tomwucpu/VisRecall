@@ -86,15 +86,21 @@ pub struct ItemsPrunedEvent {
     pub count: u64,
 }
 
-/// `items_deleted` 载荷：批量删除的成功/失败条数。
+/// `items_deleted` 随事件携带的已删 id 上限；超过时置空，由前端回退为整体刷新/重搜。
+pub const MAX_DELETED_EVENT_IDS: usize = 2_000;
+
+/// `items_deleted` 载荷：批量删除的成功/失败条数与已删除的素材 id。
 ///
 /// 只在整批结束时发一次：逐条发 `item_deleted` 会让前端做 N 次列表重置，
-/// 大选择集下既卡顿又容易把滚动位置打回顶部。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// 大选择集下既卡顿又容易把滚动位置打回顶部；附带 `deleted_ids` 让前端可以精确
+/// 同步检索态与缓存，不必盲目假设整批都成功。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ItemsDeletedEvent {
     pub deleted: u64,
     pub failed: u64,
+    #[serde(default)]
+    pub deleted_ids: Vec<String>,
 }
 
 /// `pipeline_status` 载荷：索引队列水位（0/0 时前端隐藏提示）。
@@ -344,10 +350,12 @@ mod tests {
         let event = AppEvent::ItemsDeleted(ItemsDeletedEvent {
             deleted: 4,
             failed: 1,
+            deleted_ids: vec!["a".into(), "b".into()],
         });
         assert_eq!(event.name(), "items_deleted");
         assert_eq!(event.payload()["deleted"], 4);
         assert_eq!(event.payload()["failed"], 1);
+        assert_eq!(event.payload()["deletedIds"], serde_json::json!(["a", "b"]));
 
         let event = AppEvent::StorageMigrationProgress(MigrationProgressEvent::new("copy", 5, 9));
         assert_eq!(event.name(), "storage_migration_progress");

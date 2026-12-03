@@ -452,6 +452,7 @@ impl Library {
                 .map_err(db_error)? as u64;
             tx.execute("DELETE FROM source_exclusions WHERE source_id = ?1", [id])
                 .map_err(db_error)?;
+            crate::tags::prune_orphan_tags_tx(&tx)?;
         }
         tx.execute(
             "UPDATE import_sources SET status = 'removed', updated_at = ?2 WHERE id = ?1",

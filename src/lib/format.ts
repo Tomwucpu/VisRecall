@@ -65,6 +65,32 @@ export function statusTone(status: string): string {
   return (KNOWN_STATUSES as readonly string[]).includes(status) ? status : "unknown";
 }
 
+/** 外部引用异常状态 → 卡片/详情展示文案；正常或非引用返回 `null`。 */
+export function referenceAlertLabel(status: string | null | undefined): string | null {
+  switch (status) {
+    case "missing":
+      return "文件缺失";
+    case "permission_denied":
+      return "无访问权限";
+    case "removed":
+      return "来源已移除";
+    default:
+      return null;
+  }
+}
+
+/** 复制遇 `FILE_MISSING` 时按素材类型给出准确提示，避免文本素材误报「原图文件缺失」。 */
+export function fileMissingMessage(kind: string): string {
+  switch (kind) {
+    case "image":
+      return "原图文件缺失";
+    case "text":
+      return "原文文件缺失";
+    default:
+      return "原文件缺失";
+  }
+}
+
 /** 主复制按钮文案：按素材类型显示「复制原图 / 复制原文 / 复制链接」。 */
 export function copyLabel(kind: string): string {
   switch (kind) {

@@ -12,6 +12,8 @@ type Props = {
   onToggle: () => void;
   /** 点标签 → 切换该标签的筛选（再点一次取消）。 */
   onTagFilter?: (name: string) => void;
+  /** 标签重命名成功：通知上层同步替换当前活跃的标签筛选。 */
+  onTagRenamed?: (oldName: string, newName: string) => void;
   /** 当前生效的标签筛选（可多选，用于高亮与取消）。 */
   activeTags?: string[];
   /** 已加载素材数；`null` 表示列表还没就绪。 */
@@ -29,7 +31,14 @@ type Props = {
  * `storage_usage_get`。读不到时显示「—」而不是 0 —— 「读不到」与「真的是 0」必须区分。
  * 折叠是纯前端状态（B 键），不落盘。
  */
-export function Sidebar({ collapsed, onToggle, itemCount, onTagFilter, activeTags = [] }: Props) {
+export function Sidebar({
+  collapsed,
+  onToggle,
+  itemCount,
+  onTagFilter,
+  onTagRenamed,
+  activeTags = [],
+}: Props) {
   const tags = useQuery({ queryKey: queryKeys.tags, queryFn: () => api.listTags() });
   const usage = useQuery({
     queryKey: queryKeys.usage,
@@ -54,6 +63,9 @@ export function Sidebar({ collapsed, onToggle, itemCount, onTagFilter, activeTag
     }
     try {
       await api.renameTag(tagId, trimmed);
+      if (original !== undefined) {
+        onTagRenamed?.(original.name, trimmed);
+      }
     } catch (error) {
       pushToast(errorMessage(error), "error");
     }
