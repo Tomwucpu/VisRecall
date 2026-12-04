@@ -4,6 +4,7 @@
 //! 库打开失败不会 panic：错误保存在 [`AppCore::library`] 里，由命令层转成
 //! `CONFIG_MISSING` 等稳定错误码。
 
+pub use items::BatchReparseReport;
 mod items;
 
 use std::fs;
@@ -1173,6 +1174,11 @@ impl AppCore {
     /// 当前模型配置（**不含密钥明文**）。
     pub fn model_config(&self) -> ModelConfig {
         self.providers.config()
+    }
+
+    /// 复位云端配置错误熔断器（用户主动重新解析时调用）。
+    pub fn reset_cloud_breaker(&self) {
+        self.providers.cloud_breaker().reset();
     }
 
     /// 保存模型列表：显示名称 / 模型 ID / 地址 / 协议写 `config.json`，

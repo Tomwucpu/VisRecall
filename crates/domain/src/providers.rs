@@ -91,11 +91,14 @@ pub trait VisionProvider: Send + Sync {
 
     /// 是否已配置可用模型（与 [`TextProvider::ready`] 同构）。
     ///
-    /// `false` 表示这次调用注定失败（未配置 / 无 Key）：调用方应直接跳过而不是
-    /// 排队重试——图片素材在离线时仍需保持 `ready`，不该被标成「待重试」。
     /// 默认 `true` 兼容既有实现（测试假实现按需覆盖）。
     fn ready(&self) -> bool {
         true
+    }
+
+    /// 不可用时的原因说明（用于区分「未配置模型」「配置无效」「密钥不可读」）。
+    fn unavailable_reason(&self) -> Option<String> {
+        (!self.ready()).then(|| "no model configured".to_string())
     }
 
     async fn analyze(&self, png: &[u8]) -> Result<VisionInsight, AppError>;
@@ -108,11 +111,14 @@ pub trait TextProvider: Send + Sync {
 
     /// 是否已配置可用模型（与 [`EmbeddingProvider::ready`] 同构）。
     ///
-    /// `false` 表示这次调用注定失败（未配置 / 无 Key）：调用方应直接跳过而不是
-    /// 排队重试——文本素材在离线时仍需保持 `ready`，不该被标成「待重试」。
     /// 默认 `true` 兼容既有实现（测试假实现按需覆盖）。
     fn ready(&self) -> bool {
         true
+    }
+
+    /// 不可用时的原因说明（用于区分「未配置模型」「配置无效」「密钥不可读」）。
+    fn unavailable_reason(&self) -> Option<String> {
+        (!self.ready()).then(|| "no model configured".to_string())
     }
 
     async fn summarize(&self, text: &str) -> Result<TextInsight, AppError>;

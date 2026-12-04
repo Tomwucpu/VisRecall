@@ -1,18 +1,28 @@
 import { useSyncExternalStore } from "react";
-import { getToastsSnapshot, subscribeToasts, type ToastItem } from "../../lib/toast";
+import {
+  dismissToast,
+  getToastsSnapshot,
+  subscribeToasts,
+  type ToastItem,
+} from "../../lib/toast";
 
 function useToasts(): ToastItem[] {
   return useSyncExternalStore(subscribeToasts, getToastsSnapshot, getToastsSnapshot);
 }
 
-/** 固定容器：原型 `.toasts`，底部居中、不拦截点击。 */
+/** 固定容器：原型 `.toasts`，底部居中、不拦截点击（带操作按钮的 toast 自身允许点击）。 */
 export function ToastViewport() {
   const toasts = useToasts();
 
   return (
     <div className="toasts" role="status" aria-live="polite">
       {toasts.map((toast) => (
-        <div key={toast.id} className={`toast${toast.tone === "error" ? " error" : ""}`}>
+        <div
+          key={toast.id}
+          className={`toast${toast.tone === "error" ? " error" : ""}${
+            toast.action !== undefined ? " has-action" : ""
+          }`}
+        >
           {toast.tone === "error" ? (
             <svg
               width="11"
@@ -38,6 +48,18 @@ export function ToastViewport() {
             </svg>
           )}
           <span>{toast.message}</span>
+          {toast.action !== undefined && (
+            <button
+              type="button"
+              className="toast-action"
+              onClick={() => {
+                toast.action?.onClick();
+                dismissToast(toast.id);
+              }}
+            >
+              {toast.action.label}
+            </button>
+          )}
         </div>
       ))}
     </div>

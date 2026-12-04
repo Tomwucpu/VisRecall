@@ -26,6 +26,8 @@ type Props = {
   onRename?: (item: ItemCardData) => void;
   /** 单条删除成功或发现后端已不存在（`NOT_FOUND`）时通知上层同步清理检索态与多选集。 */
   onDeleted?: (id: string) => void;
+  /** 跳转到「设置 → 模型」分栏（未开云端开关或配置/密钥错误时给出快捷入口）。 */
+  onOpenModelSettings?: () => void;
 };/** 备注上限（契约草案：10000 字，超限阻止输入而不是截断保存）。 */
 const NOTE_LIMIT = 10_000;
 
@@ -83,11 +85,15 @@ const REFERENCE_STATUS_LABEL: Record<string, string> = {
  * 缺能力处一律显式占位（「待阶段 02 提供」），不显示任何伪造内容。
  * AI 描述区块只渲染 `SUMMARY_PLACEHOLDER`，复制按钮始终禁用（红线）。
  */
-export function DetailPanel({ item, onClose, onRename, onDeleted }: Props) {
+export function DetailPanel({ item, onClose, onRename, onDeleted, onOpenModelSettings }: Props) {
   const queryClient = useQueryClient();
   const detail = useQuery({
     queryKey: queryKeys.detail(item.id),
     queryFn: () => api.loadDetail(item.id),
+  });
+  const settings = useQuery({
+    queryKey: queryKeys.settings,
+    queryFn: api.getSettings,
   });
 
   const [note, setNote] = useState<string | null>(null);
@@ -374,6 +380,28 @@ export function DetailPanel({ item, onClose, onRename, onDeleted }: Props) {
   const tags: TagChip[] = extras?.tags ?? [];
   const summary = extras?.summary ?? null;
   const summarySource = extras?.summarySource ?? "none";
+  const failureReason = extras?.failureReason ?? null;
+  const failureCode = extras?.failureCode ?? null;
+  const failureDetail = extras?.failureDetail ?? null;
+  const cloudSwitchEnabled =
+    item.kind === "image"
+      ? (settings.data?.cloudImageAi ?? false)
+      : item.kind === "text"
+        ? (settings.data?.cloudTextAi ?? false)
+        : false;
+  const cloudSwitchOffForUnparsed =
+    item.status === "unparsed" &&
+    (item.kind === "image" || item.kind === "text") &&
+    !cloudSwitchEnabled;
+  const canJumpToModelSettings =
+    onOpenModelSettings !== undefined &&
+    (failureCode === "no_model" || failureCode === "auth_error");
+  const summaryPlaceholder =
+    item.status === "unparsed"
+      ? "未 AI 解析"
+      : item.status === "failed"
+        ? "解析失败"
+        : SUMMARY_PLACEHOLDER;
   const bodyText = extras?.bodyText ?? null;
   const reference = extras?.reference ?? null;
   const referenceUnavailable =
@@ -514,6 +542,36 @@ export function DetailPanel({ item, onClose, onRename, onDeleted }: Props) {
             <span className="mono">{statusLabel(item.status)}</span>
           </div>
 
+          {item.status === "failed" && failureReason !== null && (
+            <div className="d-parse-alert is-failed" role="alert" title={failureDetail ?? undefined}>
+              <span>解析失败：{failureReason}</span>
+              {canJumpToModelSettings && (
+                <button
+                  type="button"
+                  className="mini-btn"
+                  onClick={() => onOpenModelSettings?.()}
+                >
+                  去设置
+                </button>
+              )}
+            </div>
+          )}
+
+          {cloudSwitchOffForUnparsed && (
+            <div className="d-parse-alert is-muted" role="status">
+              <span>请先在设置中开启云端解析</span>
+              {onOpenModelSettings !== undefined && (
+                <button
+                  type="button"
+                  className="mini-btn"
+                  onClick={() => onOpenModelSettings()}
+                >
+                  去设置
+                </button>
+              )}
+            </div>
+          )}
+
           <section className="d-sec">
             <div className="d-sec-head">
               <span className="label">AI 描述</span>
@@ -541,7 +599,7 @@ export function DetailPanel({ item, onClose, onRename, onDeleted }: Props) {
               </div>
             </div>
             {summary === null ? (
-              <p className="d-summary is-placeholder">{SUMMARY_PLACEHOLDER}</p>
+              <p className="d-summary is-placeholder">{summaryPlaceholder}</p>
             ) : (
               <div
                 className={`d-note-wrap${summaryActionsVisible ? " has-actions" : ""}`}
@@ -956,11 +1014,13 @@ export function DetailPanel({ item, onClose, onRename, onDeleted }: Props) {
             <button
               type="button"
               className="btn"
-              disabled={reparseBusy || referenceUnavailable}
+              disabled={reparseBusy || referenceUnavailable || cloudSwitchOffForUnparsed}
               title={
                 referenceUnavailableLabel !== null
                   ? `${referenceUnavailableLabel}，无法重新解析`
-                  : "用当前选用模型重新运行 OCR、索引与 AI 摘要"
+                  : cloudSwitchOffForUnparsed
+                    ? "请先在设置中开启云端解析"
+                    : "用当前选用模型重新运行 OCR、索引与 AI 摘要"
               }
               onClick={() => void reparse()}
             >

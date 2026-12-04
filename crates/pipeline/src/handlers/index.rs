@@ -106,13 +106,20 @@ pub(crate) fn run_for(ctx: &JobCtx<'_>) -> Result<(), AppError> {
         Ok(())
     })?;
 
-    // 此刻起三路可检索；`status` 仍是 parsing（阶段二才置 ready）
-    ctx.events.item_indexed(&item.id);
-    // 不会进入云端阶段（开关关闭 / 链接 / 来源离线）时，本地索引完成即可使用。
-    if !ctx.library.cloud_parse_allowed(&item)? {
-        ctx.library
-            .update_status(&item.id, ItemStatus::Ready, None)?;
+    // 先落地状态再发 `item_indexed`，避免前端收到事件立即拉取时读到旧的 `parsing`。
+    // 只有当前仍处于 `parsing` 的素材才做状态收口：备注/标签/摘要编辑触发的重索引不得改变既有状态。
+    if item.status == ItemStatus::Parsing {
+        if item.kind == ItemKind::Link {
+            ctx.library
+                .update_status(&item.id, ItemStatus::Ready, None)?;
+        } else if !ctx.library.cloud_switch_enabled(item.kind) {
+            // 云端开关关闭：仅完成本地索引，记为「未 AI 解析」。
+            ctx.library
+                .update_status(&item.id, ItemStatus::Unparsed, None)?;
+        }
+        // 云端开关打开时保持 `parsing`，等待 `vlm` 阶段完成或失败收口。
     }
+    ctx.events.item_indexed(&item.id);
     Ok(())
 }
 

@@ -13,9 +13,9 @@ use std::fs;
 use std::io::Read;
 
 use visrecall_domain::tag::ItemTag;
-use visrecall_domain::{AppError, Item, ItemKind};
+use visrecall_domain::{AppError, Item, ItemKind, ItemStatus};
 use visrecall_library::insights::MAX_OCR_CHARS;
-use visrecall_library::Library;
+use visrecall_library::{Library, SourceStatus};
 
 /// 原文返回的字符上限；超出部分截断并追加标记。
 ///
@@ -59,6 +59,14 @@ pub struct DetailExtras {
     pub original_url: Option<String>,
     /// 该素材的标签（含关联来源）。
     pub tags: Vec<ItemTag>,
+    /// 失败原因分类文案（仅 `status == failed` 时有值）：
+    /// `本地解析失败` / `密钥错误` / `未配置模型` / `网络或服务异常` / `文件丢失` / `来源离线`。
+    pub failure_reason: Option<String>,
+    /// 失败原因稳定代码（`local_failed` / `auth_error` / `no_model` / `network_or_service` /
+    /// `file_missing` / `source_offline`），供前端判断是否展示「去设置」入口。
+    pub failure_code: Option<String>,
+    /// 底层错误摘要（供 tooltip 排障，绝不含密钥）。
+    pub failure_detail: Option<String>,
 }
 
 /// 素材本体 + 额外内容。
@@ -99,6 +107,12 @@ pub fn load_detail(library: &Library, id: &str) -> Result<ItemDetail, AppError> 
         ItemKind::Text | ItemKind::Link => None,
     };
 
+    let (failure_code, failure_reason, failure_detail) = if item.status == ItemStatus::Failed {
+        classify_failure(library, &item)
+    } else {
+        (None, None, None)
+    };
+
     Ok(ItemDetail {
         item,
         extras: DetailExtras {
@@ -114,8 +128,124 @@ pub fn load_detail(library: &Library, id: &str) -> Result<ItemDetail, AppError> 
             ocr_text_truncated,
             original_url,
             tags,
+            failure_reason,
+            failure_code,
+            failure_detail,
         },
     })
+}
+
+/// 按失败阶段与 `jobs.last_error`（及外部引用状态）归纳失败原因，不新增数据库列。
+fn classify_failure(
+    library: &Library,
+    item: &Item,
+) -> (Option<String>, Option<String>, Option<String>) {
+    let failed_job = library
+        .latest_failed_job_for_item(&item.id)
+        .ok()
+        .flatten();
+    let raw_error = failed_job
+        .as_ref()
+        .and_then(|job| job.last_error.clone());
+    let lower = raw_error
+        .as_deref()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    // 1) 外部引用来源离线或文件丢失
+    if let Ok(Some(asset)) = library.external_asset_for_item(&item.id) {
+        if let Ok(Some(source)) = library.get_import_source(&asset.source_id) {
+            if source.status == SourceStatus::Offline {
+                return (
+                    Some("source_offline".into()),
+                    Some("来源离线".into()),
+                    raw_error,
+                );
+            }
+        }
+        if matches!(
+            asset.source_status.as_str(),
+            "missing" | "removed" | "permission_denied"
+        ) {
+            return (
+                Some("file_missing".into()),
+                Some("文件丢失".into()),
+                raw_error,
+            );
+        }
+    }
+
+    if lower.contains("source_offline") || lower.contains("来源离线") {
+        return (
+            Some("source_offline".into()),
+            Some("来源离线".into()),
+            raw_error,
+        );
+    }
+
+    if lower.contains("file missing") || lower.contains("file_missing") {
+        return (
+            Some("file_missing".into()),
+            Some("文件丢失".into()),
+            raw_error,
+        );
+    }
+
+    let Some(job) = failed_job else {
+        // 没有失败任务行：图片缺少缩略图说明是缩略图/本地阶段失败；其余做兜底文案。
+        let reason = if item.kind == ItemKind::Image && item.thumb_path.is_none() {
+            "本地解析失败"
+        } else {
+            "网络或服务异常"
+        };
+        let code = if item.kind == ItemKind::Image && item.thumb_path.is_none() {
+            "local_failed"
+        } else {
+            "network_or_service"
+        };
+        return (Some(code.into()), Some(reason.into()), None);
+    };
+
+    if job.stage != "vlm" {
+        return (
+            Some("local_failed".into()),
+            Some("本地解析失败".into()),
+            raw_error,
+        );
+    }
+
+    if lower.contains("no model configured")
+        || lower.contains("no vision provider configured")
+        || lower.contains("no text provider configured")
+        || lower.contains("未配置")
+    {
+        return (
+            Some("no_model".into()),
+            Some("未配置模型".into()),
+            raw_error,
+        );
+    }
+
+    if lower.contains("401")
+        || lower.contains("403")
+        || lower.contains("provider config")
+        || lower.contains("api key")
+        || lower.contains("invalid model config")
+        || lower.contains("unauthorized")
+        || lower.contains("forbidden")
+    {
+        return (
+            Some("auth_error".into()),
+            Some("密钥错误".into()),
+            raw_error,
+        );
+    }
+
+    (
+        Some("network_or_service".into()),
+        Some("网络或服务异常".into()),
+        raw_error,
+    )
 }
 
 /// 读文本素材的原文，按**字符**截断到 [`BODY_TEXT_LIMIT`]。

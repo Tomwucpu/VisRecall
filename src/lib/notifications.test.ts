@@ -177,3 +177,26 @@ test("job failures toast once per identical text inside the dedupe window", asyn
 
   cleanup();
 });
+
+test("vlm config errors include a settings shortcut and distinguish unconfigured model", async () => {
+  const onOpenModelSettings = vi.fn();
+  const cleanup = subscribeNotifications({ onOpenModelSettings });
+  await flush();
+
+  emit("job_failed", {
+    itemId: "i1",
+    stage: "vlm",
+    code: "PROVIDER_CONFIG",
+    message: "no model configured",
+    model: null,
+  });
+
+  const toasts = getToastsSnapshot();
+  expect(toasts).toHaveLength(1);
+  expect(toasts[0]?.message).toBe("摘要与描述生成失败：尚未配置云端模型，请在 设置 → 模型 中添加");
+  expect(toasts[0]?.action?.label).toBe("去设置");
+  toasts[0]?.action?.onClick();
+  expect(onOpenModelSettings).toHaveBeenCalledTimes(1);
+
+  cleanup();
+});

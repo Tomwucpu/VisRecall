@@ -836,7 +836,6 @@ mod tests {
     use std::sync::Mutex;
 
     use visrecall_domain::geometry::PhysicalRect;
-    use visrecall_domain::ItemStatus;
 
     use super::*;
     use crate::events::RecordingSink;
@@ -1468,12 +1467,12 @@ mod tests {
         assert!(items[0].original_path.starts_with("originals/images/"));
         assert!(Path::new(&items[0].original_path).is_relative());
 
-        // 缩略图线程在 5s 内把素材转 `ready` 并写入 `thumbs/<id>.webp`。
+        // 缩略图线程在 5s 内写入 `thumbs/<id>.webp`（不提前覆盖 `parsing` 状态）。
         let id = items[0].id.clone();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         let stored = loop {
             let stored = library.get_item(&id).unwrap().unwrap();
-            if stored.status == ItemStatus::Ready {
+            if stored.thumb_path.is_some() {
                 break stored;
             }
             assert!(

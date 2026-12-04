@@ -43,11 +43,28 @@ const commands = vi.hoisted(() => {
       originalUrl: "visrecall://original/abc123" as string | null,
       tags: [] as { id: string; name: string; auto: boolean; hue: string | null; itemCount: number }[],
       reference: null as ItemDetail["extras"]["reference"],
+      failureReason: null as string | null,
+      failureCode: null as string | null,
+      failureDetail: null as string | null,
     },
   }));
 
   return {
     getItemExt,
+    getSettings: vi.fn(async () => ({
+      libraryPath: "D:\\lib",
+      startupMode: "silent" as const,
+      captureEnabled: false,
+      captureHotkey: "Ctrl+Shift+S",
+      ballEnabled: true,
+      ballSize: 96,
+      ballEdgeHide: true,
+      hideInFullscreen: true,
+      capacityGb: 10,
+      retentionDays: null,
+      cloudImageAi: false,
+      cloudTextAi: false,
+    })),
     noteSet: vi.fn(async () => undefined),
     itemSummarySet: vi.fn(async () => null),
     itemOcrTextSet: vi.fn(async () => null),
@@ -758,4 +775,42 @@ test("reports missing text file accurately when copying a missing text item", as
 
   fireEvent.click(screen.getByRole("button", { name: "复制原文" }));
   expect(await screen.findByText("原文文件缺失")).toBeInTheDocument();
+});
+
+test("shows failure reason and model settings shortcut when item failed due to auth error", async () => {
+  const onOpenModelSettings = vi.fn();
+  commands.getItemExt.mockResolvedValueOnce(
+    detailWith({
+      failureReason: "密钥错误",
+      failureCode: "auth_error",
+      failureDetail: "HTTP 401 Unauthorized",
+    }),
+  );
+  renderPanel(
+    <DetailPanel
+      item={{ ...item, status: "failed" }}
+      onClose={() => {}}
+      onOpenModelSettings={onOpenModelSettings}
+    />,
+  );
+
+  expect(await screen.findByText("解析失败：密钥错误")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "去设置" }));
+  expect(onOpenModelSettings).toHaveBeenCalledTimes(1);
+});
+
+test("disables reparse and prompts settings shortcut for unparsed item when cloud switch is off", async () => {
+  const onOpenModelSettings = vi.fn();
+  renderPanel(
+    <DetailPanel
+      item={{ ...item, status: "unparsed" }}
+      onClose={() => {}}
+      onOpenModelSettings={onOpenModelSettings}
+    />,
+  );
+
+  expect(await screen.findByText("请先在设置中开启云端解析")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "重新解析" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "去设置" }));
+  expect(onOpenModelSettings).toHaveBeenCalledTimes(1);
 });

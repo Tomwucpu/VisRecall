@@ -420,19 +420,29 @@ fn job_failed_reaches_the_sink_when_model_configured() {
 }
 
 #[test]
-fn job_failed_is_silent_for_vlm_when_no_model_configured() {
+fn job_failed_notifies_for_vlm_even_when_no_model_configured() {
     let sink = Arc::new(RecordingSink::default());
     let bridge = bridge_with(
         &sink,
         ProviderRegistry::from_config(&ModelConfig::default()),
     );
 
-    // 未配置模型是预期状态（UI 已注明「仅本地 OCR」），vlm 失败不打扰用户
+    // 云端开关已开但未配置模型时，vlm 失败应明确通知用户（熔断负责避免重复刷屏）
     bridge.job_failed(
         &sample_job(STAGE_VLM),
-        &AppError::ProviderConfig("no vision provider configured".into()),
+        &AppError::ProviderConfig("no model configured".into()),
     );
-    assert!(sink.events().is_empty());
+    let events = sink.events();
+    assert_eq!(events.len(), 1);
+    match &events[0] {
+        AppEvent::JobFailed(payload) => {
+            assert_eq!(payload.stage, "vlm");
+            assert_eq!(payload.code, "PROVIDER_CONFIG");
+            assert_eq!(payload.message, "no model configured");
+            assert_eq!(payload.model, None);
+        }
+        other => panic!("unexpected event: {other:?}"),
+    }
 
     // 非云端阶段（如 index 嵌入失败）与模型配置无关，仍要提示
     bridge.job_failed(
@@ -440,8 +450,8 @@ fn job_failed_is_silent_for_vlm_when_no_model_configured() {
         &AppError::ModelNotReady("bge".into()),
     );
     let events = sink.events();
-    assert_eq!(events.len(), 1);
-    match &events[0] {
+    assert_eq!(events.len(), 2);
+    match &events[1] {
         AppEvent::JobFailed(payload) => {
             assert_eq!(payload.stage, "index");
             assert_eq!(payload.code, "MODEL_NOT_READY");
@@ -449,6 +459,70 @@ fn job_failed_is_silent_for_vlm_when_no_model_configured() {
         }
         other => panic!("unexpected event: {other:?}"),
     }
+}
+
+#[test]
+fn reparse_unparsed_item_rejected_when_cloud_switch_is_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, _sink) = open(dir.path());
+    let library = core.library().expect("library");
+    let image = insert_item(library, ItemKind::Image, "img-unparsed");
+    library
+        .update_status(&image.id, visrecall_domain::ItemStatus::Unparsed, None)
+        .unwrap();
+
+    let err = core
+        .reparse_item(&image.id)
+        .expect_err("开关关闭时对 unparsed 点重新解析必须拒绝");
+    assert!(matches!(err, AppError::InvalidInput(_)));
+    assert_eq!(
+        library.get_item(&image.id).unwrap().unwrap().status,
+        visrecall_domain::ItemStatus::Unparsed
+    );
+
+    // 打开开关后再重试应成功进入 parsing
+    library.set_cloud_image_ai(true).unwrap();
+    core.reparse_item(&image.id).unwrap();
+    assert_eq!(
+        library.get_item(&image.id).unwrap().unwrap().status,
+        visrecall_domain::ItemStatus::Parsing
+    );
+}
+
+#[test]
+fn count_and_batch_reparse_failed_items_and_classify_detail_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, _sink) = open(dir.path());
+    let library = core.library().expect("library");
+    let img_fail = insert_item(library, ItemKind::Image, "img-fail");
+    let img_ok = insert_item(library, ItemKind::Image, "img-ok");
+    library
+        .update_status(&img_fail.id, visrecall_domain::ItemStatus::Failed, None)
+        .unwrap();
+    library
+        .update_status(&img_ok.id, visrecall_domain::ItemStatus::Ready, None)
+        .unwrap();
+    // 写入一条 401 失败任务记录，核验详情失败原因归类
+    library
+        .enqueue_stage(&img_fail.id, STAGE_VLM, 0)
+        .unwrap();
+    let job = library
+        .claim_next_job(visrecall_domain::now_millis())
+        .unwrap()
+        .unwrap();
+    library
+        .finish_job_failed(&job.id, "provider config error: HTTP 401 Unauthorized")
+        .unwrap();
+
+    let detail = core.detail(&img_fail.id).unwrap();
+    assert_eq!(detail.extras.failure_code.as_deref(), Some("auth_error"));
+    assert_eq!(detail.extras.failure_reason.as_deref(), Some("密钥错误"));
+
+    assert_eq!(core.count_failed_items().unwrap(), 1);
+    let report = core.reparse_failed_items().unwrap();
+    assert_eq!(report.queued, 1);
+    assert_eq!(report.queued_ids, vec![img_fail.id.clone()]);
+    assert_eq!(core.count_failed_items().unwrap(), 0);
 }
 
 #[test]

@@ -40,18 +40,23 @@ impl Library {
         self.setting_set(KEY_CLOUD_TEXT_AI, &enabled)
     }
 
-    /// 该素材当前是否允许进入云端阶段。
+    /// 仅判断全局云端解析开关是否打开（不检查外部引用来源是否在线）。
     ///
-    /// 开关只表达「允许上传」的意愿；模型未配置时由调用方跳过云端阶段，
-    /// 不把素材标成待重试。
-    pub fn cloud_parse_allowed(&self, item: &Item) -> Result<bool, AppError> {
-        if !self.cloud_source_available(&item.id)? {
-            return Ok(false);
-        }
-        Ok(match item.kind {
+    /// - 链接永远返回 `false`（设计上不走云端）；
+    /// - 图片/文本只看各自的全局开关；来源离线由调用方按失败处理，而非未 AI 解析。
+    pub fn cloud_switch_enabled(&self, kind: ItemKind) -> bool {
+        match kind {
             ItemKind::Image => self.cloud_image_ai_enabled(),
             ItemKind::Text => self.cloud_text_ai_enabled(),
             ItemKind::Link => false,
-        })
+        }
+    }
+
+    /// 该素材当前是否允许进入云端阶段（全局开关已开且来源目录在线）。
+    pub fn cloud_parse_allowed(&self, item: &Item) -> Result<bool, AppError> {
+        if !self.cloud_switch_enabled(item.kind) {
+            return Ok(false);
+        }
+        self.cloud_source_available(&item.id)
     }
 }

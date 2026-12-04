@@ -77,7 +77,7 @@ export const EMPTY_FILTERS: FilterState = {
 export const KIND_OPTIONS = ["image", "text", "link"] as const;
 
 /** 状态选项（值必须与 `items.status` 的 SQL 值一致）。 */
-export const STATUS_OPTIONS = ["parsing", "ready", "pending", "failed"] as const;
+export const STATUS_OPTIONS = ["parsing", "ready", "unparsed", "failed"] as const;
 
 /** 时间快捷预设按钮（与原型顶部快捷栏一致）。 */
 export const TIME_PRESET_OPTIONS: Array<{ key: Exclude<TimePresetKey, "custom">; label: string }> =

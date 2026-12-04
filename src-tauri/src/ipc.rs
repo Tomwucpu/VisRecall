@@ -285,7 +285,7 @@ fn status_str(status: visrecall_domain::ItemStatus) -> &'static str {
     match status {
         visrecall_domain::ItemStatus::Parsing => "parsing",
         visrecall_domain::ItemStatus::Ready => "ready",
-        visrecall_domain::ItemStatus::Pending => "pending",
+        visrecall_domain::ItemStatus::Unparsed => "unparsed",
         visrecall_domain::ItemStatus::Failed => "failed",
     }
 }
@@ -467,6 +467,13 @@ pub struct DetailExtrasDto {
     pub original_url: Option<String>,
     pub tags: Vec<TagChipDto>,
     pub reference: Option<ReferenceInfoDto>,
+    /// 失败原因分类文案（仅 `status == failed` 时有值）。
+    pub failure_reason: Option<String>,
+    /// 失败原因稳定代码（`local_failed` / `auth_error` / `no_model` / `network_or_service` /
+    /// `file_missing` / `source_offline`）。
+    pub failure_code: Option<String>,
+    /// 底层错误摘要（供排障提示，不含密钥）。
+    pub failure_detail: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
@@ -508,9 +515,22 @@ impl From<visrecall_app_core::ItemDetail> for ItemDetailDto {
                     .map(TagChipDto::from)
                     .collect(),
                 reference: None,
+                failure_reason: detail.extras.failure_reason,
+                failure_code: detail.extras.failure_code,
+                failure_detail: detail.extras.failure_detail,
             },
         }
     }
+}
+
+/// 批量重新解析结果。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchReparseReportDto {
+    pub queued: u64,
+    pub skipped: u64,
+    pub failed: u64,
+    pub queued_ids: Vec<String>,
 }
 
 /// 全库清空的确认信息。
@@ -890,6 +910,54 @@ pub async fn item_delete_many(
 pub async fn item_reparse(app: tauri::AppHandle, id: String) -> Result<(), ApiError> {
     run_blocking(app, move |core| {
         core.reparse_item(&id).map_err(|err| ApiError::from(&err))
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn item_reparse_many(
+    app: tauri::AppHandle,
+    ids: Vec<String>,
+) -> Result<BatchReparseReportDto, ApiError> {
+    run_blocking(app, move |core| {
+        let report = core
+            .reparse_items(&ids)
+            .map_err(|err| ApiError::from(&err))?;
+        Ok(BatchReparseReportDto {
+            queued: report.queued,
+            skipped: report.skipped,
+            failed: report.failed,
+            queued_ids: report.queued_ids,
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn items_failed_count(app: tauri::AppHandle) -> Result<u64, ApiError> {
+    run_blocking(app, move |core| {
+        core.count_failed_items().map_err(|err| ApiError::from(&err))
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn items_reparse_failed(
+    app: tauri::AppHandle,
+) -> Result<BatchReparseReportDto, ApiError> {
+    run_blocking(app, move |core| {
+        let report = core
+            .reparse_failed_items()
+            .map_err(|err| ApiError::from(&err))?;
+        Ok(BatchReparseReportDto {
+            queued: report.queued,
+            skipped: report.skipped,
+            failed: report.failed,
+            queued_ids: report.queued_ids,
+        })
     })
     .await
 }
@@ -1294,6 +1362,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             item_delete_many,
             item_rename,
             item_reparse,
+            item_reparse_many,
+            items_failed_count,
+            items_reparse_failed,
             list_items_filtered,
             list_item_ids_filtered,
             library_purge_preview,
@@ -1758,6 +1829,9 @@ mod tests {
                 ocr_text_truncated: false,
                 original_url: None,
                 tags: vec![],
+                failure_reason: None,
+                failure_code: None,
+                failure_detail: None,
             },
         };
 

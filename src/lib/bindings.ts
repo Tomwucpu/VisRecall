@@ -32,6 +32,9 @@ export const commands = {
 	itemDeleteMany: (ids: string[]) => __TAURI_INVOKE<BatchDeleteReportDto>("item_delete_many", { ids }),
 	itemRename: (id: string, title: string | null) => __TAURI_INVOKE<ItemDto_Serialize>("item_rename", { id, title }),
 	itemReparse: (id: string) => __TAURI_INVOKE<null>("item_reparse", { id }),
+	itemReparseMany: (ids: string[]) => __TAURI_INVOKE<BatchReparseReportDto>("item_reparse_many", { ids }),
+	itemsFailedCount: () => __TAURI_INVOKE<number>("items_failed_count"),
+	itemsReparseFailed: () => __TAURI_INVOKE<BatchReparseReportDto>("items_reparse_failed"),
 	/**  带结构化筛选的列表分页；无关键词时直接用它替代检索链路。 */
 	listItemsFiltered: (filters: ItemFiltersDto_Deserialize, cursor: number | null, limit: number) => __TAURI_INVOKE<ItemDto_Serialize[]>("list_items_filtered", { filters, cursor, limit }),
 	/**  当前筛选下的全部 id（上限 2000），供「全选当前筛选」。 */
@@ -129,6 +132,14 @@ export type BatchDeleteReportDto = {
 	deletedIds: string[],
 };
 
+/**  批量重新解析结果。 */
+export type BatchReparseReportDto = {
+	queued: number,
+	skipped: number,
+	failed: number,
+	queuedIds: string[],
+};
+
 /**  详情面板的额外内容。 */
 export type DetailExtrasDto = DetailExtrasDto_Serialize | DetailExtrasDto_Deserialize;
 
@@ -152,6 +163,15 @@ export type DetailExtrasDto_Deserialize = {
 	originalUrl?: string | null,
 	tags: TagChipDto_Deserialize[],
 	reference?: ReferenceInfoDto_Deserialize | null,
+	/**  失败原因分类文案（仅 `status == failed` 时有值）。 */
+	failureReason?: string | null,
+	/**
+	 *  失败原因稳定代码（`local_failed` / `auth_error` / `no_model` / `network_or_service` /
+	 *  `file_missing` / `source_offline`）。
+	 */
+	failureCode?: string | null,
+	/**  底层错误摘要（供排障提示，不含密钥）。 */
+	failureDetail?: string | null,
 };
 
 /**  详情面板的额外内容。 */
@@ -174,6 +194,15 @@ export type DetailExtrasDto_Serialize = {
 	originalUrl: string | null,
 	tags: TagChipDto_Serialize[],
 	reference: ReferenceInfoDto_Serialize | null,
+	/**  失败原因分类文案（仅 `status == failed` 时有值）。 */
+	failureReason: string | null,
+	/**
+	 *  失败原因稳定代码（`local_failed` / `auth_error` / `no_model` / `network_or_service` /
+	 *  `file_missing` / `source_offline`）。
+	 */
+	failureCode: string | null,
+	/**  底层错误摘要（供排障提示，不含密钥）。 */
+	failureDetail: string | null,
 };
 
 export type DirectoryScanOptionsDto = {

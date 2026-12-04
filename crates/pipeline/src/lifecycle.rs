@@ -5,30 +5,87 @@ use std::sync::Arc;
 use visrecall_domain::insight::{Insight, SummarySource};
 use visrecall_domain::providers::EmbeddingProvider;
 use visrecall_domain::vector_math::quantize_i8;
-use visrecall_domain::{now_millis, AppError};
+use visrecall_domain::{now_millis, AppError, ItemKind, ItemStatus};
 use visrecall_library::{vector_upsert_tx, FtsColumns, IndexCounts, Library, DEFAULT_VECTOR_TABLE};
 use visrecall_search::tokenizer::tokenize_for_fts;
 
 use crate::handlers::index::document_for;
 use crate::handlers::{joined_entities, joined_tag_names, read_original_text};
 use crate::worker::{PRIORITY_NEW, PRIORITY_REBUILD};
-use crate::STAGE_INDEX;
+use crate::{STAGE_INDEX, STAGE_OCR, STAGE_VLM};
 
 /// 启动自检结果（供日志与 `AppStatus` 使用）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StartupReport {
     pub counts: IndexCounts,
-    /// 因缺失 FTS/向量行而重新入队的素材数。
+    /// 因缺失派生数据或孤儿 `parsing` 而补入队/收口的素材数。
     pub repaired: usize,
 }
 
-/// 启动自检：行数比对 → 缺失派生数据入队 `index`（`PRIORITY_REBUILD`）。
+/// 启动自检：
+/// 1. 行数比对 → 缺失 FTS/向量行入队 `index`（`PRIORITY_REBUILD`）；
+/// 2. 孤儿 `parsing` 检查 → 若素材仍停在 `parsing` 但已没有任何排队/运行中任务，
+///    按本地索引是否完整补入队或收口状态；补入队失败则置 `failed`，确保永不卡死在「待解析」。
 ///
-/// 只修复**派生数据缺失**（FTS/向量行被外部删掉）；不重跑 `pending` 素材的 `vlm`。
-/// 解析失败的素材保持原状，等用户手动在详情里重新解析（`item_reparse`）。
+/// 已标记 `failed` 或 `unparsed` 的素材保持原状，等用户手动或批量触发重解析。
 pub fn run_startup_checks(library: &Library) -> Result<StartupReport, AppError> {
     let counts = library.index_counts()?;
     let mut repaired = 0usize;
+
+    // 先处理停在 `parsing` 的孤儿素材：图片需要从 `ocr` 起步，避免被下方 `missing_index_rowids`
+    // 抢先排成 `index` 而跳过 OCR。
+    for item in library.orphan_parsing_items(500)? {
+        let has_local = library.item_has_local_index(&item.id)?;
+        if !has_local {
+            let local_stage = if item.kind == ItemKind::Image {
+                STAGE_OCR
+            } else {
+                STAGE_INDEX
+            };
+            match library.enqueue_stage(&item.id, local_stage, PRIORITY_REBUILD) {
+                Ok(revision) => {
+                    if item.kind == ItemKind::Text && library.cloud_switch_enabled(ItemKind::Text) {
+                        if let Err(err) =
+                            library.enqueue_stage_at(&item.id, STAGE_VLM, revision, PRIORITY_REBUILD)
+                        {
+                            tracing::warn!(item = %item.id, %err, "enqueue orphan text vlm failed");
+                        }
+                    }
+                    repaired += 1;
+                }
+                Err(err) => {
+                    tracing::warn!(item = %item.id, %err, "enqueue orphan local stage failed; marking failed");
+                    let _ = library.update_status(&item.id, ItemStatus::Failed, None);
+                    repaired += 1;
+                }
+            }
+            continue;
+        }
+
+        // 本地索引已完整：按当前策略决定收口还是补排云端阶段
+        if item.kind == ItemKind::Link {
+            let _ = library.update_status(&item.id, ItemStatus::Ready, None);
+            repaired += 1;
+        } else if !library.cloud_switch_enabled(item.kind) {
+            let _ = library.update_status(&item.id, ItemStatus::Unparsed, None);
+            repaired += 1;
+        } else if !library.cloud_source_available(&item.id)? {
+            let _ = library.update_status(&item.id, ItemStatus::Failed, None);
+            repaired += 1;
+        } else if is_enriched(library, &item.id)? {
+            let _ = library.update_status(&item.id, ItemStatus::Ready, None);
+            repaired += 1;
+        } else {
+            match library.enqueue_stage(&item.id, STAGE_VLM, PRIORITY_REBUILD) {
+                Ok(_) => repaired += 1,
+                Err(err) => {
+                    tracing::warn!(item = %item.id, %err, "enqueue orphan vlm failed; marking failed");
+                    let _ = library.update_status(&item.id, ItemStatus::Failed, None);
+                    repaired += 1;
+                }
+            }
+        }
+    }
 
     if !counts.is_consistent() {
         tracing::warn!(
@@ -38,6 +95,13 @@ pub fn run_startup_checks(library: &Library) -> Result<StartupReport, AppError> 
             "derived index rows mismatch; enqueueing repairs"
         );
         for (_rowid, item_id) in library.missing_index_rowids(200)? {
+            // 已由上方孤儿检查排入 `ocr`/`index` 的 `parsing` 素材不再重复入队 `index`。
+            if library
+                .get_item(&item_id)?
+                .is_some_and(|item| item.status == ItemStatus::Parsing)
+            {
+                continue;
+            }
             match library.enqueue_stage(&item_id, STAGE_INDEX, PRIORITY_REBUILD) {
                 Ok(_) => repaired += 1,
                 Err(err) => tracing::warn!(item = %item_id, %err, "enqueue repair failed"),

@@ -14,6 +14,7 @@ import {
   type ApiError,
   type AppStatus,
   type BatchDeleteReportDto,
+  type BatchReparseReportDto,
   type EmbeddingRebuildDto,
   type DirectoryScanOptionsDto,
   type DirectorySelectionDto,
@@ -47,6 +48,7 @@ export type {
   ApiError,
   AppStatus,
   BatchDeleteReportDto,
+  BatchReparseReportDto,
   EmbeddingRebuildDto,
   DirectoryScanOptionsDto,
   DirectorySelectionDto,
@@ -83,6 +85,9 @@ export type ItemFilters = ItemFiltersDto_Deserialize;
 
 /** 批量删除结果：成功/失败条数。 */
 export type BatchDeleteReport = BatchDeleteReportDto;
+
+/** 批量重新解析结果：入队/跳过/失败条数。 */
+export type BatchReparseReport = BatchReparseReportDto;
 
 /** 详情增强字段（契约 §2）；缺能力时整块为空，界面据此显示占位而不是空白。 */
 export type DetailExtras = ItemDetailDto["extras"];
@@ -279,6 +284,15 @@ export const api = {
   reparseItem: async (id: string): Promise<void> => {
     await commands.itemReparse(id);
   },
+
+  /** 批量重新解析选中素材。 */
+  reparseItems: (ids: string[]): Promise<BatchReparseReportDto> => commands.itemReparseMany(ids),
+
+  /** 当前解析失败的素材数量。 */
+  countFailedItems: (): Promise<number> => commands.itemsFailedCount(),
+
+  /** 重新解析全部当前解析失败的素材。 */
+  reparseFailedItems: (): Promise<BatchReparseReportDto> => commands.itemsReparseFailed(),
 
   /** 用量：已用 / 容量 / 条数。 */
   getStorageUsage: (): Promise<StorageUsage> => commands.storageUsageGet(),

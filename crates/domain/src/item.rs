@@ -65,25 +65,29 @@ impl ItemKind {
     }
 }
 
-/// 素材处理状态，对应 `items.status` 的 `parsing`/`ready`/`pending`/`failed`。
+/// 素材处理状态，对应 `items.status` 的 `parsing`/`ready`/`unparsed`/`failed`。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ItemStatus {
+    /// 队列中或等待 AI 返回（含本地 OCR/索引、排队、重试退避）。
     Parsing,
+    /// 已完成解析（AI 成功，或链接完成本地索引）。
     Ready,
-    Pending,
+    /// 云端开关关闭时仅完成本地索引，未执行 AI 解析。
+    Unparsed,
+    /// 本地解析失败、云端解析失败或来源离线。
     Failed,
 }
 
 impl ItemStatus {
-    pub const ALL: [ItemStatus; 4] = [Self::Parsing, Self::Ready, Self::Pending, Self::Failed];
+    pub const ALL: [ItemStatus; 4] = [Self::Parsing, Self::Ready, Self::Unparsed, Self::Failed];
 
     /// 与 `items.status` 的 SQL 值一致。
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Parsing => "parsing",
             Self::Ready => "ready",
-            Self::Pending => "pending",
+            Self::Unparsed => "unparsed",
             Self::Failed => "failed",
         }
     }
@@ -99,10 +103,10 @@ impl ItemStatus {
     /// 中文展示名（筛选标签与 chips 用）；与前端 `statusLabel` 保持一致。
     pub fn label_zh(self) -> &'static str {
         match self {
-            Self::Parsing => "解析中",
+            Self::Parsing => "待解析",
             Self::Ready => "正常",
-            Self::Pending => "待解析",
-            Self::Failed => "失败",
+            Self::Unparsed => "未 AI 解析",
+            Self::Failed => "解析失败",
         }
     }
 }

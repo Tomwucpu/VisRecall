@@ -364,10 +364,12 @@ fn run_task(
     }
     match build_thumbnail(library, item_id, original_path) {
         Ok(relative) if revision_is_current(library, item_id, revision) => {
-            match library.update_status(item_id, ItemStatus::Ready, Some(&relative)) {
+            // 只回填缩略图路径，不改 `items.status`（解析状态由 pipeline 独占收口，
+            // 避免缩略图早于 OCR/索引/VLM 完成时把素材误标为 `ready`）。
+            match library.set_thumb_path(item_id, &relative) {
                 Ok(()) => {
                     info!(id = item_id, path = %relative, "thumbnail generated");
-                    emit_updated(sink, item_id);
+                    emit_thumb_updated(sink, item_id);
                 }
                 Err(err) => report_status_failure(sink, item_id, "store the thumbnail path", &err),
             }
@@ -513,6 +515,13 @@ pub(crate) fn migrate_legacy_thumb(library: &Library, entry: &LegacyThumb) -> Re
 }
 
 /// 发 `item_updated`；字段名与前端 DTO 一致（`status` / `thumbUrl`）。
+fn emit_thumb_updated(sink: &dyn EventSink, item_id: &str) {
+    sink.emit(AppEvent::ItemUpdated(ItemUpdatedEvent {
+        id: item_id.to_string(),
+        fields: vec!["thumbUrl".to_string()],
+    }));
+}
+
 fn emit_updated(sink: &dyn EventSink, item_id: &str) {
     sink.emit(AppEvent::ItemUpdated(ItemUpdatedEvent {
         id: item_id.to_string(),
@@ -648,9 +657,9 @@ mod tests {
             .collect()
     }
 
-    /// 同步路径的完整链路：缩略图落盘 → `ready` + `thumb_path` → `item_updated`。
+    /// 同步路径的完整链路：缩略图落盘 → 回填 `thumb_path`（不提前覆盖 `parsing`）→ `item_updated`。
     #[test]
-    fn generate_for_item_marks_the_item_ready_with_a_thumb() {
+    fn generate_for_item_populates_thumb_without_overwriting_status() {
         let dir = tempfile::tempdir().unwrap();
         let library = Library::open(dir.path().join("library")).unwrap();
         let original = dir.path().join("original.png");
@@ -665,7 +674,7 @@ mod tests {
         generate_for_item(&library, &sink, id);
 
         let stored = library.get_item(id).unwrap().unwrap();
-        assert_eq!(stored.status, ItemStatus::Ready);
+        assert_eq!(stored.status, ItemStatus::Parsing);
         assert_eq!(stored.thumb_path.as_deref(), Some("thumbs/item-1.webp"));
         assert!(library.root().join("thumbs/item-1.webp").exists());
         assert!(!library.root().join("thumbs/item-1.tmp").exists());
@@ -673,7 +682,7 @@ mod tests {
         let updates = updated_events(&sink);
         assert_eq!(updates.len(), 1);
         assert_eq!(updates[0].id, id);
-        assert_eq!(updates[0].fields, vec!["status", "thumbUrl"]);
+        assert_eq!(updates[0].fields, vec!["thumbUrl"]);
     }
 
     /// 缩略图失败（原图丢失）：素材转 `failed`，仍然只发 `item_updated`。
@@ -734,8 +743,9 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             let stored = library.get_item(id).unwrap().unwrap();
-            if stored.status == ItemStatus::Ready {
+            if stored.thumb_path.is_some() {
                 assert_eq!(stored.thumb_path.as_deref(), Some("thumbs/item-bg.webp"));
+                assert_eq!(stored.status, ItemStatus::Parsing);
                 break;
             }
             assert!(
@@ -792,7 +802,7 @@ mod tests {
                     library
                         .get_item(id)
                         .unwrap()
-                        .is_some_and(|item| item.status == ItemStatus::Ready)
+                        .is_some_and(|item| item.thumb_path.is_some())
                 })
                 .count();
             if ready == ids.len() {

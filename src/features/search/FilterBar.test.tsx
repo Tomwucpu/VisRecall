@@ -22,7 +22,7 @@ function Harness({
         controller={controller}
         tagOptions={tagOptions}
         title={withChrome ? "全部素材" : undefined}
-        countLabel={withChrome ? " 24 项" : undefined}
+        countLabel={withChrome ? "24 项" : undefined}
         sort={withChrome ? sort : undefined}
         onSortChange={withChrome ? setSort : undefined}
         selectionMode={withChrome ? selectionMode : undefined}
@@ -152,7 +152,7 @@ test("active bar removes single chip and resets all filters, and chrome supports
   render(<Harness withChrome />);
 
   expect(screen.getByRole("heading", { name: "全部素材" })).toBeInTheDocument();
-  expect(screen.getByText(" 24 项")).toBeInTheDocument();
+  expect(screen.getByText("24 项")).toBeInTheDocument();
 
   // 选择排序方式
   fireEvent.click(screen.getByRole("button", { name: "排序：最新添加" }));

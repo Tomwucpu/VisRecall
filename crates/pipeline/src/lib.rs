@@ -15,8 +15,8 @@ pub use lifecycle::{
     StartupReport,
 };
 pub use worker::{
-    enqueue, JobCtx, JobHandler, NoopEvents, Pipeline, PipelineConfig, PipelineDeps,
-    PipelineEvents, PipelineHandle, PRIORITY_NEW, PRIORITY_REBUILD,
+    enqueue, CloudCircuitBreaker, JobCtx, JobHandler, NoopEvents, Pipeline, PipelineConfig,
+    PipelineDeps, PipelineEvents, PipelineHandle, PRIORITY_NEW, PRIORITY_REBUILD,
 };
 
 /// 阶段一前半：图片 OCR。

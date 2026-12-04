@@ -316,7 +316,8 @@ impl Library {
 
     /// 该 `content_hash` 是否已有可复用的解析结果（insight 复用，P3-R12）。
     ///
-    /// 只复用「非 pending」的结果：断网时生成的 OCR 占位摘要不该被当成完整解析。
+    /// 只复用真正完成云端 AI 解析（`status = 'ready'` 且 `summary_source = 'vlm'`）的结果，
+    /// 避免把未 AI 解析或失败素材的 OCR 占位摘要当成完整解析复用。
     pub fn insight_by_content_hash(
         &self,
         content_hash: &str,
@@ -329,7 +330,10 @@ impl Library {
             conn.query_row(
                 "SELECT i.id FROM items i
                  JOIN insights ins ON ins.item_id = i.id
-                 WHERE i.content_hash = ?1 AND i.id <> ?2 AND i.status <> 'pending'
+                 WHERE i.content_hash = ?1
+                   AND i.id <> ?2
+                   AND i.status = 'ready'
+                   AND ins.summary_source = 'vlm'
                  ORDER BY i.rowid ASC LIMIT 1",
                 params![content_hash, exclude_item_id],
                 |row| row.get(0),
@@ -456,19 +460,34 @@ mod tests {
     }
 
     #[test]
-    fn insight_reuse_skips_pending_items() {
+    fn insight_reuse_requires_ready_vlm_source() {
         let (_dir, lib) = temp_library();
         let (id_a, _) = insert_item(&lib, "same-hash");
-        let mut insight = Insight::empty(&id_a, 1);
-        insight.summary = Some("摘要".into());
-        lib.insight_upsert(&insight).unwrap();
-
         let (id_b, _) = insert_item(&lib, "same-hash");
+
+        // 仅 OCR 占位且状态为 parsing/unparsed：不可复用
+        let mut insight = Insight::empty(&id_a, 1);
+        insight.summary = Some("OCR 摘录".into());
+        insight.summary_source = visrecall_domain::SummarySource::Ocr;
+        lib.insight_upsert(&insight).unwrap();
+        lib.update_status(&id_a, visrecall_domain::ItemStatus::Unparsed, None)
+            .unwrap();
+        assert!(lib
+            .insight_by_content_hash("same-hash", &id_b)
+            .unwrap()
+            .is_none());
+
+        // 升级为 VLM 摘要 + ready：可复用
+        insight.summary = Some("AI 摘要".into());
+        insight.summary_source = visrecall_domain::SummarySource::Vlm;
+        lib.insight_upsert(&insight).unwrap();
+        lib.update_status(&id_a, visrecall_domain::ItemStatus::Ready, None)
+            .unwrap();
         let reused = lib.insight_by_content_hash("same-hash", &id_b).unwrap();
         assert_eq!(reused.map(|i| i.item_id), Some(id_a.clone()));
 
-        // 把来源素材置为 pending 后不再复用
-        lib.update_status(&id_a, visrecall_domain::ItemStatus::Pending, None)
+        // 把来源素材置为 failed 后不再复用
+        lib.update_status(&id_a, visrecall_domain::ItemStatus::Failed, None)
             .unwrap();
         assert!(lib
             .insight_by_content_hash("same-hash", &id_b)

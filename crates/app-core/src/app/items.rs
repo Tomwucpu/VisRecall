@@ -1,13 +1,22 @@
 //! 素材用例的编排：读取详情、保存编辑、管理标签、删除、重解析和复制原文。
 
 use visrecall_domain::tag::ItemTag;
-use visrecall_domain::{AppError, ItemKind};
+use visrecall_domain::{AppError, ItemKind, ItemStatus};
 
 use super::AppCore;
 use crate::detail::{load_detail, ItemDetail};
 use crate::events::{
     AppEvent, ContentEvent, ItemEvent, ItemUpdatedEvent, ItemsDeletedEvent, MAX_DELETED_EVENT_IDS,
 };
+
+/// 批量重新解析的汇总结果。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BatchReparseReport {
+    pub queued: u64,
+    pub skipped: u64,
+    pub failed: u64,
+    pub queued_ids: Vec<String>,
+}
 
 impl AppCore {
     /// 详情聚合（素材本体 + 原文/原图 URL + 标签）。
@@ -175,15 +184,24 @@ impl AppCore {
 
     /// 重新解析：本地链路始终重跑，云端阶段按当前设置决定，成功后发 `item_updated`。
     ///
-    /// 先校验原文件可读：外部引用文件已移动/缺失或来源已移除时直接返回错误并同步状态，
-    /// 不改 `parsing`、不破坏已有索引与摘要。
-    /// `bump_revision` 让进行中的旧任务作废（worker 的 stale 检查），点击立即生效；
-    /// 图片从 `ocr` 重跑（handler 视开关接力 index + vlm），文本/链接显式入队 index，
-    /// 文本在开关允许时再入队 vlm（`index` handler 不接力 vlm）。旧结果无需清理：
-    /// ocr/index/insights 都是覆盖写，vlm 的 content_hash 复用排除了素材自身。
+    /// - 显式重解析前复位云端熔断器，让用户在修复问题后可以立即重试；
+    /// - 对「未 AI 解析（`unparsed`）」素材，若当前对应云端开关仍关闭，拒绝入队并提示先开启云端解析；
+    /// - 先校验原文件可读：外部引用文件已移动/缺失或来源已移除时直接返回错误并同步状态，
+    ///   不改 `parsing`、不破坏已有索引与摘要。
     pub fn reparse_item(&self, id: &str) -> Result<(), AppError> {
+        self.reset_cloud_breaker();
+        self.reparse_item_inner(id)
+    }
+
+    fn reparse_item_inner(&self, id: &str) -> Result<(), AppError> {
         let library = self.library_required()?;
         let item = library.get_item(id)?.ok_or(AppError::NotFound)?;
+        if item.status == ItemStatus::Unparsed
+            && matches!(item.kind, ItemKind::Image | ItemKind::Text)
+            && !library.cloud_switch_enabled(item.kind)
+        {
+            return Err(AppError::InvalidInput("请先在设置中开启云端解析".into()));
+        }
         if matches!(item.kind, ItemKind::Image | ItemKind::Text) {
             let reader = visrecall_library::AssetReader::new(library);
             if let Some((probe, changed)) = reader.sync_reference_status(id)? {
@@ -204,8 +222,8 @@ impl AppCore {
                 reader.resolve(id)?;
             }
         }
-        // 状态回 parsing：卡片/详情立即出现「解析中」反馈，由本地收口或 vlm 结果再翻 Ready/Pending
-        library.update_status(id, visrecall_domain::ItemStatus::Parsing, None)?;
+        // 状态回 parsing：卡片/详情立即出现「待解析」反馈，由本地收口或 vlm 结果再翻 Ready/Unparsed/Failed
+        library.update_status(id, ItemStatus::Parsing, None)?;
         if item.kind == ItemKind::Image {
             library.bump_revision_and_enqueue(
                 id,
@@ -218,7 +236,7 @@ impl AppCore {
                 visrecall_pipeline::STAGE_INDEX,
                 visrecall_pipeline::PRIORITY_NEW,
             )?;
-            if item.kind == ItemKind::Text && library.cloud_parse_allowed(&item)? {
+            if item.kind == ItemKind::Text && library.cloud_switch_enabled(ItemKind::Text) {
                 library.enqueue_stage_at(
                     id,
                     visrecall_pipeline::STAGE_VLM,
@@ -232,6 +250,49 @@ impl AppCore {
             fields: vec!["status".to_string()],
         }));
         Ok(())
+    }
+
+    /// 批量重新解析：去重逐条入队，单条不可解析（未开开关/原文件不可用）计为跳过或失败，不阻断整批。
+    pub fn reparse_items(&self, ids: &[String]) -> Result<BatchReparseReport, AppError> {
+        let _ = self.library_required()?;
+        self.reset_cloud_breaker();
+        let mut seen = std::collections::HashSet::new();
+        let mut report = BatchReparseReport::default();
+
+        for id in ids {
+            let id = id.trim();
+            if id.is_empty() || !seen.insert(id.to_string()) {
+                continue;
+            }
+            match self.reparse_item_inner(id) {
+                Ok(()) => {
+                    report.queued += 1;
+                    report.queued_ids.push(id.to_string());
+                }
+                Err(AppError::InvalidInput(_)) | Err(AppError::NotFound) => {
+                    report.skipped += 1;
+                }
+                Err(err) => {
+                    report.failed += 1;
+                    tracing::warn!(item_id = id, %err, "batch reparse item failed");
+                }
+            }
+        }
+        Ok(report)
+    }
+
+    /// 当前解析失败的素材数量（供模型配置保存/测试成功后决定是否弹窗提示重试）。
+    pub fn count_failed_items(&self) -> Result<u64, AppError> {
+        self.library_required()?
+            .count_items_with_status(ItemStatus::Failed)
+    }
+
+    /// 重新解析全部当前处于 `failed` 状态的素材。
+    pub fn reparse_failed_items(&self) -> Result<BatchReparseReport, AppError> {
+        let ids = self
+            .library_required()?
+            .item_ids_with_status(ItemStatus::Failed)?;
+        self.reparse_items(&ids)
     }
 
     /// 复制原始内容：图片写 `CF_DIB` + `PNG`，文本/链接写 `CF_UNICODETEXT`。

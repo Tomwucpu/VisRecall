@@ -8,13 +8,76 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use visrecall_domain::providers::{EmbeddingProvider, OcrProvider, TextProvider, VisionProvider};
 use visrecall_domain::{now_millis, AppError};
 use visrecall_library::{Job, Library};
+
+/// 云端配置类错误熔断器（跨 worker 共享）。
+///
+/// 首次遇到配置类错误（401/403、未配置模型、配置无效、密钥不可读）时熔断，
+/// 后续排队中的 `vlm` 任务直接短路标 `failed`，不再发请求，也不重复弹通知；
+/// 模型配置变更或用户主动重试时复位。
+#[derive(Debug, Default)]
+pub struct CloudCircuitBreaker {
+    state: RwLock<Option<CircuitTripped>>,
+}
+
+#[derive(Debug, Clone)]
+struct CircuitTripped {
+    reason: String,
+    notified: bool,
+}
+
+impl CloudCircuitBreaker {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 熔断并记录首次失败原因；已在熔断状态时保留首次原因。
+    pub fn trip(&self, reason: impl Into<String>) {
+        if let Ok(mut guard) = self.state.write() {
+            if guard.is_none() {
+                *guard = Some(CircuitTripped {
+                    reason: reason.into(),
+                    notified: false,
+                });
+            }
+        }
+    }
+
+    /// 当前是否处于熔断状态；若已熔断返回首次失败原因。
+    pub fn tripped_reason(&self) -> Option<String> {
+        self.state
+            .read()
+            .ok()
+            .and_then(|guard| guard.as_ref().map(|t| t.reason.clone()))
+    }
+
+    /// 认领本轮熔断的唯一一次通知权（返回 `true` 仅一次，后续重复失败静默）。
+    pub fn claim_notification(&self) -> bool {
+        if let Ok(mut guard) = self.state.write() {
+            if let Some(tripped) = guard.as_mut() {
+                if !tripped.notified {
+                    tripped.notified = true;
+                    return true;
+                }
+                return false;
+            }
+        }
+        true
+    }
+
+    /// 复位熔断器（模型配置保存/切换或用户主动重试时调用）。
+    pub fn reset(&self) {
+        if let Ok(mut guard) = self.state.write() {
+            *guard = None;
+        }
+    }
+}
 
 /// 新捕获链路（`ocr`/`index`/`vlm`）。
 pub const PRIORITY_NEW: i64 = 0;
@@ -40,6 +103,8 @@ pub struct PipelineDeps {
     pub text: Arc<dyn TextProvider>,
     /// HTTP（VLM）在该 runtime 上 `block_on`；本地推理同步执行。
     pub runtime: tokio::runtime::Handle,
+    /// 云端配置错误熔断器（与 `ProviderRegistry` 共用，配置保存即复位）。
+    pub cloud_breaker: Arc<CloudCircuitBreaker>,
 }
 
 impl std::fmt::Debug for PipelineDeps {
@@ -62,8 +127,8 @@ pub trait PipelineEvents: Send + Sync {
     fn item_enriched(&self, _item_id: &str) {}
     /// 任务进入终态失败（`attempts` 用尽或配置错误）。
     fn job_failed(&self, _job: &Job, _error: &AppError) {}
-    /// 素材进入 `pending`（阶段二终态失败，等待重试轮）：适配成 `item_updated`。
-    fn item_pending(&self, _item_id: &str) {}
+    /// 素材状态发生变更（如进入 `failed` / `unparsed` / `ready`）：适配成 `item_updated`。
+    fn item_status_changed(&self, _item_id: &str) {}
 }
 
 /// 丢弃所有事件（测试/一次性场景）。
@@ -100,7 +165,7 @@ impl JobCtx<'_> {
         self.job.attempts
     }
 
-    /// 本次失败后是否不再重试（`vlm` handler 据此把素材置 `pending`）。
+    /// 本次失败后是否不再重试（`vlm` handler 据此把素材置 `failed`）。
     pub fn is_final_attempt(&self) -> bool {
         self.job.attempts >= self.max_attempts
     }
@@ -418,17 +483,25 @@ fn run_job(shared: &Arc<Shared>, job: Job) {
                             ) {
                                 tracing::warn!(%status_err, item = %job.item_id, "mark item failed after terminal job error");
                             } else {
-                                shared.events.item_pending(&job.item_id);
+                                shared.events.item_status_changed(&job.item_id);
                             }
                         } else if file_missing {
-                            shared.events.item_pending(&job.item_id);
+                            shared.events.item_status_changed(&job.item_id);
                         }
                     }
                 }
                 if let Err(db_err) = shared.library.finish_job_failed(&job.id, &message) {
                     tracing::warn!(%db_err, "mark job failed");
                 }
-                shared.events.job_failed(&job, &err);
+                // `vlm` 熔断生效时只发首次失败通知，其余短路失败静默，避免批量刷屏。
+                let notify = if job.stage == crate::STAGE_VLM && err.is_config_error() {
+                    shared.deps.cloud_breaker.claim_notification()
+                } else {
+                    true
+                };
+                if notify {
+                    shared.events.job_failed(&job, &err);
+                }
             } else {
                 let backoff = shared.config.backoff_for(job.attempts);
                 let next = now_millis() + i64::try_from(backoff.as_millis()).unwrap_or(2_000);

@@ -27,22 +27,33 @@ const base: ItemCardData = {
 
 test("素材状态变化时只显示当前需要的状态徽标", () => {
   const labels = [
-    ["parsing", "解析中"],
-    ["pending", "待解析"],
-    ["failed", "失败"],
+    ["parsing", "待解析"],
+    ["failed", "解析失败"],
     ["teleported", "未知状态"],
   ] as const;
-  const { rerender } = render(<ItemCard item={{ ...base, status: "ready" }} />);
+  const { container, rerender } = render(<ItemCard item={{ ...base, status: "ready" }} />);
   expect(screen.queryByText("正常")).not.toBeInTheDocument();
   for (const [, label] of labels) {
     expect(screen.queryByText(label)).not.toBeInTheDocument();
   }
+
+  // 未 AI 解析不挂卡片徽标，也不显示闪光动画
+  rerender(<ItemCard item={{ ...base, status: "unparsed" }} />);
+  expect(screen.queryByText("未 AI 解析")).not.toBeInTheDocument();
+  expect(container.querySelector(".shimmer")).toBeNull();
 
   for (const [status, expected] of labels) {
     rerender(<ItemCard item={{ ...base, status }} />);
     expect(screen.getByText(expected)).toBeInTheDocument();
     for (const [, label] of labels.filter(([, label]) => label !== expected)) {
       expect(screen.queryByText(label)).not.toBeInTheDocument();
+    }
+    if (status === "parsing") {
+      expect(container.querySelector(".shimmer")).not.toBeNull();
+      expect(container.querySelector(".card")).toHaveClass("is-pending");
+    } else {
+      expect(container.querySelector(".shimmer")).toBeNull();
+      expect(container.querySelector(".card")).not.toHaveClass("is-pending");
     }
   }
 });

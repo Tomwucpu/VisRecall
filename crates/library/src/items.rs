@@ -260,6 +260,23 @@ impl Library {
         }
         Ok(())
     }
+
+    /// 只写入缩略图路径，不改动 `items.status`（状态由解析管线独占管理）。
+    pub fn set_thumb_path(&self, id: &str, thumb: &str) -> Result<(), AppError> {
+        let conn = self.conn()?;
+        let updated = conn
+            .execute(
+                "UPDATE items
+                 SET thumb_path = ?2, updated_at = ?3
+                 WHERE id = ?1",
+                rusqlite::params![id, thumb, now_millis()],
+            )
+            .map_err(db_error)?;
+        if updated == 0 {
+            return Err(AppError::NotFound);
+        }
+        Ok(())
+    }
     /// 更新备注（混合拖放的图片 + 文字片段，design §9.2）并刷新 `updated_at`。
     ///
     /// 备注进 FTS，因此提交后触发元数据钩子（`app-core` 注册的 bump_revision + 入队 index）。
@@ -400,6 +417,62 @@ impl Library {
                 rusqlite::params![status_str(status), i64::from(limit.clamp(1, 1000))],
                 row_to_item,
             )
+            .map_err(db_error)?;
+        let mut items = Vec::new();
+        for row in rows {
+            items.push(row.map_err(db_error)?);
+        }
+        Ok(items)
+    }
+
+    /// 统计某状态的素材数量。
+    pub fn count_items_with_status(&self, status: ItemStatus) -> Result<u64, AppError> {
+        let conn = self.conn()?;
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM items WHERE status = ?1",
+                [status_str(status)],
+                |row| row.get(0),
+            )
+            .map_err(db_error)?;
+        Ok(count.max(0) as u64)
+    }
+
+    /// 取某状态的全部素材 id（用于失败项一键重试等场景）。
+    pub fn item_ids_with_status(&self, status: ItemStatus) -> Result<Vec<String>, AppError> {
+        let conn = self.conn()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id FROM items WHERE status = ?1 ORDER BY captured_at DESC, rowid DESC",
+            )
+            .map_err(db_error)?;
+        let rows = stmt
+            .query_map([status_str(status)], |row| row.get(0))
+            .map_err(db_error)?;
+        let mut ids = Vec::new();
+        for row in rows {
+            ids.push(row.map_err(db_error)?);
+        }
+        Ok(ids)
+    }
+
+    /// 查找停留在 `parsing` 但已无任何 `queued`/`running` 任务的孤儿素材（启动自检用）。
+    pub fn orphan_parsing_items(&self, limit: u32) -> Result<Vec<Item>, AppError> {
+        let conn = self.conn()?;
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT {COLUMNS} FROM {FROM}
+                 WHERE i.status = 'parsing'
+                   AND NOT EXISTS (
+                     SELECT 1 FROM jobs j
+                     WHERE j.item_id = i.id AND j.state IN ('queued', 'running')
+                   )
+                 ORDER BY i.captured_at ASC, i.rowid ASC
+                 LIMIT ?1"
+            ))
+            .map_err(db_error)?;
+        let rows = stmt
+            .query_map([i64::from(limit.clamp(1, 2000))], row_to_item)
             .map_err(db_error)?;
         let mut items = Vec::new();
         for row in rows {
@@ -681,7 +754,7 @@ fn status_str(status: ItemStatus) -> &'static str {
     match status {
         ItemStatus::Parsing => "parsing",
         ItemStatus::Ready => "ready",
-        ItemStatus::Pending => "pending",
+        ItemStatus::Unparsed => "unparsed",
         ItemStatus::Failed => "failed",
     }
 }
@@ -699,7 +772,7 @@ fn parse_status(text: String, index: usize) -> rusqlite::Result<ItemStatus> {
     match text.as_str() {
         "parsing" => Ok(ItemStatus::Parsing),
         "ready" => Ok(ItemStatus::Ready),
-        "pending" => Ok(ItemStatus::Pending),
+        "unparsed" => Ok(ItemStatus::Unparsed),
         "failed" => Ok(ItemStatus::Failed),
         _ => Err(conversion_error(index, Type::Text, &text)),
     }
@@ -728,7 +801,7 @@ mod tests {
         for status in [
             ItemStatus::Parsing,
             ItemStatus::Ready,
-            ItemStatus::Pending,
+            ItemStatus::Unparsed,
             ItemStatus::Failed,
         ] {
             assert_eq!(

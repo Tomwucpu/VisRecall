@@ -459,7 +459,7 @@ fn status_str(status: ItemStatus) -> &'static str {
     match status {
         ItemStatus::Parsing => "parsing",
         ItemStatus::Ready => "ready",
-        ItemStatus::Pending => "pending",
+        ItemStatus::Unparsed => "unparsed",
         ItemStatus::Failed => "failed",
     }
 }

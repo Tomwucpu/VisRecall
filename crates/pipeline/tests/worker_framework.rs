@@ -123,6 +123,7 @@ impl Harness {
             vision: self.vision.clone(),
             text: self.text.clone(),
             runtime: self.runtime.handle().clone(),
+            cloud_breaker: Arc::new(visrecall_pipeline::CloudCircuitBreaker::new()),
         })
     }
 

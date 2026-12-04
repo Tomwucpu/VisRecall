@@ -20,18 +20,30 @@ use visrecall_domain::providers::{
 use visrecall_domain::AppError;
 use visrecall_library::{Library, ModelConfig, ModelEntry};
 use visrecall_pipeline::{
-    with_builtin_handlers, Pipeline, PipelineConfig, PipelineDeps, PipelineEvents, PipelineHandle,
-    PRIORITY_NEW, STAGE_INDEX, STAGE_OCR, STAGE_VLM,
+    with_builtin_handlers, CloudCircuitBreaker, Pipeline, PipelineConfig, PipelineDeps,
+    PipelineEvents, PipelineHandle, PRIORITY_NEW, STAGE_INDEX, STAGE_OCR, STAGE_VLM,
 };
 
 /// 槽位的稳定标识（写入 `insights.model_provider`）。
 pub const PRIMARY_SLOT: &str = "vlm-primary";
 
 /// 云端 Provider 注册表：当前启用模型只有这一处真相（保存即热更新）。
-#[derive(Default)]
 pub struct ProviderRegistry {
     active: RwLock<Option<Arc<OpenAiCompatible>>>,
+    unavailable_reason: RwLock<Option<String>>,
     config: RwLock<ModelConfig>,
+    cloud_breaker: Arc<CloudCircuitBreaker>,
+}
+
+impl Default for ProviderRegistry {
+    fn default() -> Self {
+        Self {
+            active: RwLock::new(None),
+            unavailable_reason: RwLock::new(Some("no model configured".to_string())),
+            config: RwLock::new(ModelConfig::default()),
+            cloud_breaker: Arc::new(CloudCircuitBreaker::new()),
+        }
+    }
 }
 
 impl std::fmt::Debug for ProviderRegistry {
@@ -50,29 +62,54 @@ impl ProviderRegistry {
         registry
     }
 
-    /// 热更新：配置保存后调用，无需重启（P3-R11）。
+    /// 热更新：配置保存后调用，无需重启（P3-R11）；同时复位云端熔断器。
     ///
     /// 选用哪个模型就用哪个：active 模型独占唯一槽位，失败不切备，
     /// `insights.model_provider` 仍是稳定的 `vlm-primary`。
     pub fn reload(&self, config: &ModelConfig) {
         let mut normalized = config.clone();
         normalized.normalize();
-        let active = build_provider(PRIMARY_SLOT, normalized.active_entry());
+        let (active, reason) = match build_provider(PRIMARY_SLOT, normalized.active_entry()) {
+            Ok(provider) => (Some(provider), None),
+            Err(reason) => (None, Some(reason)),
+        };
         if let Ok(mut slot) = self.active.write() {
             *slot = active;
+        }
+        if let Ok(mut slot) = self.unavailable_reason.write() {
+            *slot = reason;
         }
         if let Ok(mut slot) = self.config.write() {
             *slot = normalized;
         }
+        // 模型配置发生变更：立即复位云端熔断状态，让后续重试重新生效。
+        self.cloud_breaker.reset();
     }
 
     pub fn config(&self) -> ModelConfig {
         self.config.read().map(|c| c.clone()).unwrap_or_default()
     }
 
-    /// 当前启用的模型 Provider；`None` = 未配置。
+    /// 当前启用的模型 Provider；`None` = 未配置或配置无效。
     pub fn active(&self) -> Option<Arc<OpenAiCompatible>> {
         self.active.read().ok().and_then(|slot| slot.clone())
+    }
+
+    /// 当前模型不可用时的配置原因（`None` 表示可用）。
+    pub fn unavailable_reason(&self) -> Option<String> {
+        if self.active().is_some() {
+            return None;
+        }
+        self.unavailable_reason
+            .read()
+            .ok()
+            .and_then(|slot| slot.clone())
+            .or_else(|| Some("no model configured".to_string()))
+    }
+
+    /// 与 pipeline 共享的云端配置错误熔断器。
+    pub fn cloud_breaker(&self) -> Arc<CloudCircuitBreaker> {
+        Arc::clone(&self.cloud_breaker)
     }
 
     /// 槽位稳定标识（`insights.model_provider`，恒为 `vlm-primary`）。
@@ -81,24 +118,29 @@ impl ProviderRegistry {
     }
 }
 
-fn build_provider(slot: &'static str, entry: Option<&ModelEntry>) -> Option<Arc<OpenAiCompatible>> {
-    let entry = entry?;
+fn build_provider(
+    slot: &'static str,
+    entry: Option<&ModelEntry>,
+) -> Result<Arc<OpenAiCompatible>, String> {
+    let Some(entry) = entry else {
+        return Err("no model configured".to_string());
+    };
     if entry.validate().is_err() {
         tracing::warn!(slot, base_url = %entry.base_url, "model entry is invalid; ignored");
-        return None;
+        return Err("invalid model config".to_string());
     }
     let key_slot = KeySlot::for_model(&entry.id);
     let api_key = match keyring::load_key(&key_slot) {
         Ok(key) => key,
         Err(err) => {
             tracing::warn!(slot, %err, "failed to load api key from credential store");
-            None
+            return Err("api key unavailable".to_string());
         }
     };
     if api_key.is_none() {
-        tracing::info!(slot, "no api key configured; provider slot disabled");
+        tracing::info!(slot, "no api key configured; continuing without auth header");
     }
-    Some(Arc::new(
+    Ok(Arc::new(
         OpenAiCompatible::new(slot, entry.base_url.clone(), entry.model.clone(), api_key)
             .with_protocol(&entry.protocol, &entry.protocol_id),
     ))
@@ -140,7 +182,10 @@ fn enqueue_indexing_with(library: &Library, item: &visrecall_domain::Item, cloud
         tracing::warn!(item = %item.id, stage, %err, "failed to enqueue initial indexing");
     }
     // 图片的 `vlm` 由 `ocr` handler 接力；这里只显式排入文本。
-    if item.kind == visrecall_domain::ItemKind::Text && cloud_parse_pending(library, item) {
+    // 只看全局开关（来源离线在 vlm 执行期标为解析失败，避免被误判成未 AI 解析）。
+    if item.kind == visrecall_domain::ItemKind::Text
+        && library.cloud_switch_enabled(visrecall_domain::ItemKind::Text)
+    {
         if let Err(err) = library.enqueue_stage(&item.id, STAGE_VLM, cloud_priority) {
             tracing::warn!(item = %item.id, %err, "failed to enqueue cloud text analysis");
         }
@@ -166,16 +211,22 @@ impl VisionProvider for RoutedVision {
         self.registry.active_slot()
     }
 
-    /// 与 [`RoutedText::ready`] 同构：未配置模型 / 无 Key 时提前声明不可用。
+    /// 与 [`RoutedText::ready`] 同构：未配置模型 / 配置无效 / 密钥不可读时声明不可用。
     fn ready(&self) -> bool {
         self.registry.active().is_some()
+    }
+
+    fn unavailable_reason(&self) -> Option<String> {
+        self.registry.unavailable_reason()
     }
 
     async fn analyze(&self, png: &[u8]) -> Result<VisionInsight, AppError> {
         match self.registry.active() {
             Some(provider) => provider.analyze(png).await,
             None => Err(AppError::ProviderConfig(
-                "no vision provider configured (settings → 模型)".to_string(),
+                self.registry
+                    .unavailable_reason()
+                    .unwrap_or_else(|| "no model configured".to_string()),
             )),
         }
     }
@@ -199,17 +250,22 @@ impl TextProvider for RoutedText {
         self.registry.active_slot()
     }
 
-    /// 未配置模型 / 无 Key 时 `summarize` 必然失败；提前声明不可用，
-    /// 让 `vlm` handler 直接跳过（文本素材保持 ready，不进「待重试」）。
+    /// 未配置模型 / 配置无效 / 密钥不可读时声明不可用。
     fn ready(&self) -> bool {
         self.registry.active().is_some()
+    }
+
+    fn unavailable_reason(&self) -> Option<String> {
+        self.registry.unavailable_reason()
     }
 
     async fn summarize(&self, text: &str) -> Result<TextInsight, AppError> {
         match self.registry.active() {
             Some(provider) => provider.summarize(text).await,
             None => Err(AppError::ProviderConfig(
-                "no text provider configured (settings → 模型)".to_string(),
+                self.registry
+                    .unavailable_reason()
+                    .unwrap_or_else(|| "no model configured".to_string()),
             )),
         }
     }
@@ -252,14 +308,8 @@ impl PipelineEvents for EventBridge {
 
     fn job_failed(&self, job: &visrecall_library::Job, error: &AppError) {
         tracing::warn!(job = %job.id, stage = %job.stage, %error, "pipeline job failed");
-        // vlm 阶段在「未配置云端模型」时每条素材都会失败，属预期状态（UI 已注明
-        // 「仅本地 OCR」），不打扰；配置了模型才需要把失败明确提示给用户。
         let model = if job.stage == STAGE_VLM {
-            let model = self.registry.active().map(|p| p.model().to_string());
-            if model.is_none() {
-                return;
-            }
-            model
+            self.registry.active().map(|p| p.model().to_string())
         } else {
             None
         };
@@ -275,7 +325,7 @@ impl PipelineEvents for EventBridge {
         ));
     }
 
-    fn item_pending(&self, item_id: &str) {
+    fn item_status_changed(&self, item_id: &str) {
         self.sink.emit(crate::events::AppEvent::ItemUpdated(
             crate::events::ItemUpdatedEvent {
                 id: item_id.to_string(),
@@ -343,6 +393,7 @@ pub fn start_pipeline(
         vision: Arc::new(RoutedVision::new(Arc::clone(&registry))),
         text: Arc::new(RoutedText::new(Arc::clone(&registry))),
         runtime,
+        cloud_breaker: registry.cloud_breaker(),
     });
 
     let events: Arc<dyn PipelineEvents> = Arc::new(EventBridge::new(sink, registry));

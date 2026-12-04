@@ -54,18 +54,19 @@ type Props = {
   onToggleSelect?: (item: ItemCardData, shift: boolean) => void;
 };
 
-/** 只有「待解析 / 失败」用印章色强调，其余状态保持中性徽标。 */
+/** 只有「解析失败」用印章色强调，「待解析」保持中性徽标。 */
 function badgeClass(status: string): string {
   const tone = statusTone(status);
-  if (tone === "pending" || tone === "failed") {
+  if (tone === "failed") {
     return `badge ${tone}`;
   }
   return "badge";
 }
 
-/** 正常状态不挂徽标：每张都写「正常」只是噪声，异常才需要被看见。 */
+/** 只有「待解析 / 解析失败」在卡片上展示状态徽标；「正常 / 未 AI 解析」不挂徽标。 */
 function showsBadge(status: string): boolean {
-  return statusTone(status) !== "ready";
+  const tone = statusTone(status);
+  return tone !== "ready" && tone !== "unparsed";
 }
 
 /** 单张素材卡：缩略图（无图时占位）、状态徽标、复制/重命名按钮、标题与元信息。 */
@@ -95,7 +96,7 @@ function ItemCardImpl({
   const thumbSrc = item.thumbUrl !== null && !failed ? item.thumbUrl : null;
   const preview = item.preview ?? "";
   const referenceAlert = referenceAlertLabel(item.referenceStatus);
-  const busy = item.status === "parsing" || item.status === "pending";
+  const busy = item.status === "parsing";
   const hueStyle = { "--hue": item.hue ?? "var(--hue-ash)" } as CSSProperties;
   const interactive = selectionMode ? onToggleSelect !== undefined : onOpen !== undefined;
   const copyText = copyLabel(item.kind);

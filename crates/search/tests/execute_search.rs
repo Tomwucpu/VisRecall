@@ -598,7 +598,7 @@ fn ui_filters_only_query_returns_candidates_without_embedding() {
         hit.explanation
             .filters
             .iter()
-            .any(|label| label == "解析中"),
+            .any(|label| label == "待解析"),
         "解释里要出现命中的状态条件：{:?}",
         hit.explanation.filters
     );

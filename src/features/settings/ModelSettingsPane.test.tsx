@@ -284,3 +284,29 @@ test.each(cloudToggles)("$label 保存失败时保持关闭并提示错误", asy
   expect(save).toHaveBeenCalledExactlyOnceWith(true);
   expect(toggle).not.toBeChecked();
 });
+
+test("prompts to retry failed items after model test succeeds and queues on confirm", async () => {
+  vi.spyOn(api, "getModelConfig").mockResolvedValue(CONFIGURED);
+  vi.spyOn(api, "probeModel").mockResolvedValueOnce({
+    ok: true,
+    latencyMs: 38,
+    vision: true,
+    message: null,
+  });
+  vi.spyOn(api, "countFailedItems").mockResolvedValueOnce(3);
+  const reparseFailed = vi.spyOn(api, "reparseFailedItems").mockResolvedValueOnce({
+    queued: 3,
+    skipped: 0,
+    failed: 0,
+    queuedIds: ["a", "b", "c"],
+  });
+  renderPane();
+
+  expect(await screen.findByText("本地 VL 模型")).toBeInTheDocument();
+  fireEvent.click(screen.getByText("测试连接"));
+
+  expect(await screen.findByText("当前有 3 项素材解析失败，是否立即重新解析？")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "立即重试" }));
+  await waitFor(() => expect(reparseFailed).toHaveBeenCalledTimes(1));
+  expect(await screen.findByText("已将 3 项失败素材加入解析队列")).toBeInTheDocument();
+});

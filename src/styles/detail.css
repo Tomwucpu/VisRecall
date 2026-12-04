@@ -406,6 +406,26 @@
   flex-wrap: wrap;
 }
 
+.d-parse-alert {
+  margin-top: 12px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.d-parse-alert.is-failed {
+  border-color: color-mix(in srgb, var(--seal) 32%, transparent);
+  background: color-mix(in srgb, var(--seal) 8%, var(--surface));
+  color: var(--seal);
+}
+
 .d-meta-list {
   margin-top: 18px;
   border-top: 1px solid var(--line);

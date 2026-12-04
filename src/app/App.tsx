@@ -16,7 +16,7 @@ import { ItemGrid } from "../features/library/ItemGrid";
 import { SelectionBar } from "../features/library/SelectionBar";
 import { RenameItemDialog } from "../features/library/RenameItemDialog";
 import { useSelection } from "../features/library/useSelection";
-import { SettingsDialog } from "../features/settings/SettingsDialog";
+import { SettingsDialog, type SettingsPaneId } from "../features/settings/SettingsDialog";
 import type { ItemCardData } from "../features/library/ItemCard";
 import { flattenItemPages, useFilteredItems, useItems } from "../features/library/useItems";
 import { Sidebar } from "../features/shell/Sidebar";
@@ -69,6 +69,7 @@ export default function App() {
   // 默认不显示详情列，选中素材后滑入，关闭后整列滑出（原型 `.detail.is-hidden`）。
   const [detailHidden, setDetailHidden] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsPane, setSettingsPane] = useState<SettingsPaneId>("capture");
   const [importOpen, setImportOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [restarting, setRestarting] = useState(false);
@@ -79,6 +80,7 @@ export default function App() {
   const [renameTarget, setRenameTarget] = useState<ItemCardData | null>(null);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [reparsing, setReparsing] = useState(false);
 
   const filters = useItemFilters();
   const items = useItems();
@@ -248,9 +250,21 @@ export default function App() {
     await statusQuery.refetch();
   }, [statusQuery]);
 
+  const openSettings = useCallback((pane: SettingsPaneId = "capture") => {
+    setSettingsPane(pane);
+    setSettingsOpen(true);
+  }, []);
+
+  const openModelSettings = useCallback(() => {
+    openSettings("models");
+  }, [openSettings]);
+
   // 数据变化与后台通知各走一条订阅：前者失效查询，后者只弹提示（StrictMode 安全）。
   useEffect(() => subscribeAppEvents(), []);
-  useEffect(() => subscribeNotifications(), []);
+  useEffect(
+    () => subscribeNotifications({ onOpenModelSettings: openModelSettings }),
+    [openModelSettings],
+  );
 
   // 迁移进度常驻在标题栏下方：关掉设置弹窗也看得见当前阶段。
   useEffect(() => {
@@ -376,7 +390,7 @@ export default function App() {
       ? "读取中…"
       : filters.active && !searching
         ? `已加载 ${shownCount} 项`
-        : ` ${shownCount} 项`;
+        : `${shownCount} 项`;
   const selected = visibleCards.find((item) => item.id === selectedId) ?? null;
 
   // 列表可能因检索防抖/筛选切换瞬时为空：保留最近一次选中的卡片，
@@ -470,9 +484,36 @@ export default function App() {
     }
   }, [selection, selectedId, deleting, closeDetail, queryClient, removeSearchIds]);
 
+  const reparseSelected = useCallback(async () => {
+    const ids = selection.ids;
+    if (ids.length === 0 || reparsing || deleting) {
+      return;
+    }
+    setReparsing(true);
+    try {
+      const report = await api.reparseItems(ids);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.items });
+      void queryClient.invalidateQueries({ queryKey: ["items-filtered"] });
+      if (report.queued > 0) {
+        const extra =
+          report.skipped + report.failed > 0
+            ? `，${report.skipped + report.failed} 项未满足条件已跳过`
+            : "";
+        pushToast(`已将 ${report.queued} 项加入解析队列${extra}`);
+        selection.exit();
+      } else {
+        pushToast("选中素材暂不可重新解析（请确认云端开关已开启且原文件可用）", "error");
+      }
+    } catch (error) {
+      pushToast(describeError(error), "error");
+    } finally {
+      setReparsing(false);
+    }
+  }, [selection, reparsing, deleting, queryClient]);
+
   return (
     <div className="app">
-      <TitleBar onOpenSettings={() => setSettingsOpen(true)} />
+      <TitleBar onOpenSettings={() => openSettings("capture")} />
 
       {migration !== null && (
         <div className="migration-banner" role="status">
@@ -557,8 +598,10 @@ export default function App() {
                 count={selection.count}
                 totalCount={searching ? shownCount : list.length}
                 busy={deleting}
+                reparsing={reparsing}
                 onSelectAll={() => void selectAll()}
                 onClear={selection.clear}
+                onReparse={() => void reparseSelected()}
                 onDelete={() => setConfirmDeleteOpen(true)}
               />
             )}
@@ -630,6 +673,7 @@ export default function App() {
               onClose={closeDetail}
               onRename={setRenameTarget}
               onDeleted={handleItemDeleted}
+              onOpenModelSettings={openModelSettings}
             />
           ) : (
             <DetailEmpty />
@@ -643,7 +687,12 @@ export default function App() {
         pipeline={pipeline}
         onOpenImports={() => setImportOpen(true)}
       />
-      {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
+      {settingsOpen && (
+        <SettingsDialog
+          initialPane={settingsPane}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
       {importOpen && (
         <ImportDialog
           searching={searching}

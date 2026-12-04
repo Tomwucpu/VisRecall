@@ -42,19 +42,19 @@ export function toOriginalSrc(url: string | null): string | null {
   return toAssetSrc(url, "original");
 }
 
-const KNOWN_STATUSES = ["parsing", "ready", "pending", "failed"] as const;
+const KNOWN_STATUSES = ["parsing", "ready", "unparsed", "failed"] as const;
 
-/** 状态徽标文案（design §11.1：parsing/ready/pending/failed）；未知值给中文兜底。 */
+/** 状态徽标文案（parsing/ready/unparsed/failed）；未知值给中文兜底。 */
 export function statusLabel(status: string): string {
   switch (status) {
     case "parsing":
-      return "解析中";
+      return "待解析";
     case "ready":
       return "正常";
-    case "pending":
-      return "待解析";
+    case "unparsed":
+      return "未 AI 解析";
     case "failed":
-      return "失败";
+      return "解析失败";
     default:
       return "未知状态";
   }

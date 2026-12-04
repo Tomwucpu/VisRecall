@@ -16,8 +16,8 @@ pub mod storage_flow;
 pub mod thumbnail;
 
 pub use app::{
-    gate_message, gate_rejection, handle_shell_event, AppCore, CaptureGate, ModelConfigPatch,
-    ModelEntryInput, RelocateResult, SettingsPatchInput,
+    gate_message, gate_rejection, handle_shell_event, AppCore, BatchReparseReport, CaptureGate,
+    ModelConfigPatch, ModelEntryInput, RelocateResult, SettingsPatchInput,
 };
 pub use capture_flow::{
     persist_capture, CaptureCoordinator, NoopWindowVisibility, OverlayPresenter, WindowVisibility,

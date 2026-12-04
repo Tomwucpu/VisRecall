@@ -26,7 +26,7 @@ use sha2::{Digest, Sha256};
 use tracing::{info, warn};
 use visrecall_capture::WindowProbe;
 use visrecall_domain::drop::DropContent;
-use visrecall_domain::item::{Item, ItemKind, ItemStatus, NewItem};
+use visrecall_domain::item::{Item, ItemKind, NewItem};
 use visrecall_domain::{new_item_id, now_millis, AppError};
 use visrecall_library::Library;
 
@@ -565,7 +565,7 @@ impl ImportFlow {
             }
         }
 
-        self.mark_ready(&item);
+        // 文本保持 `parsing`（待解析），由 pipeline 索引/云端阶段统一收口状态。
         info!(id = %item.id, chars = char_count(text), "dropped text imported");
         Ok(item)
     }
@@ -594,19 +594,9 @@ impl ImportFlow {
             })
             .map_err(ImportFailure::from_error)?;
 
-        self.mark_ready(&item);
+        // 链接保持 `parsing`（待解析），由 pipeline 完成本地索引后转 `ready`。
         info!(id = %item.id, url, "dropped link imported");
         Ok(item)
-    }
-
-    /// 文本/链接素材没有缩略图：写盘成功后直接转 `ready`。
-    fn mark_ready(&self, item: &Item) {
-        if let Err(err) = self
-            .library
-            .update_status(&item.id, ItemStatus::Ready, None)
-        {
-            warn!(id = %item.id, error = %err, "failed to mark the dropped item ready");
-        }
     }
 
     /// 抓取页面标题：`<title>` → 站点名 → URL（5s 超时，失败不阻断导入）。
@@ -971,7 +961,7 @@ mod tests {
     use visrecall_capture::WindowProbe;
     use visrecall_domain::capture::ForegroundInfo;
     use visrecall_domain::geometry::PhysicalRect;
-    use visrecall_domain::WindowInfo;
+    use visrecall_domain::{ItemStatus, WindowInfo};
 
     use super::*;
     use crate::events::RecordingSink;
@@ -1066,7 +1056,7 @@ mod tests {
         assert_eq!(items.len(), 1);
         let stored = fixture.library.get_item(&items[0].id).unwrap().unwrap();
         assert_eq!(stored.kind, ItemKind::Text);
-        assert_eq!(stored.status, ItemStatus::Ready);
+        assert_eq!(stored.status, ItemStatus::Parsing);
         assert_eq!(stored.source_title.as_deref(), Some("第一行标题"));
         assert_eq!(stored.source_app.as_deref(), Some("chrome.exe"));
         assert_eq!(stored.char_count, Some(text.chars().count() as u32));
@@ -1255,8 +1245,9 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             let stored = fixture.library.get_item(&id).unwrap().unwrap();
-            if stored.status == ItemStatus::Ready {
+            if stored.thumb_path.is_some() {
                 assert_eq!(stored.thumb_path.as_deref(), Some(thumb.as_str()));
+                assert_eq!(stored.status, ItemStatus::Parsing);
                 assert!(fixture.library.root().join(&thumb).exists());
                 break;
             }
@@ -1287,7 +1278,7 @@ mod tests {
         fixture.flow.emit_created(&items);
 
         let stored = fixture.library.get_item(&items[0].id).unwrap().unwrap();
-        assert_eq!(stored.status, ItemStatus::Ready);
+        assert_eq!(stored.status, ItemStatus::Parsing);
         assert_eq!(stored.thumb_path, None);
         let thumbs = fs::read_dir(fixture.library.root().join("thumbs"))
             .unwrap()
@@ -1308,7 +1299,7 @@ mod tests {
             .unwrap();
         let stored = fixture.library.get_item(&items[0].id).unwrap().unwrap();
         assert_eq!(stored.source_title.as_deref(), Some("设计笔记"));
-        assert_eq!(stored.status, ItemStatus::Ready);
+        assert_eq!(stored.status, ItemStatus::Parsing);
     }
 
     #[test]
@@ -1451,7 +1442,7 @@ mod tests {
             .unwrap();
         let stored = fixture.library.get_item(&items[0].id).unwrap().unwrap();
         assert_eq!(stored.kind, ItemKind::Link);
-        assert_eq!(stored.status, ItemStatus::Ready);
+        assert_eq!(stored.status, ItemStatus::Parsing);
         assert_eq!(stored.source_url.as_deref(), Some(url));
         assert_eq!(stored.source_title.as_deref(), Some(url));
         assert_eq!(stored.original_path, "");

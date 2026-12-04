@@ -15,6 +15,7 @@ import {
   type ModelSnapshot,
 } from "../../lib/modelConfig";
 import { pushToast } from "../../lib/toast";
+import { ConfirmDialog } from "../common/ConfirmDialog";
 import { ModelForm } from "./ModelForm";
 
 type Editor = { mode: "new" | "edit"; draft: ModelDraft } | null;
@@ -60,6 +61,46 @@ export function ModelSettingsPane() {
   const [busy, setBusy] = useState(false);
   const [togglingCloudImage, setTogglingCloudImage] = useState(false);
   const [togglingCloudText, setTogglingCloudText] = useState(false);
+  const [retryFailedCount, setRetryFailedCount] = useState<number | null>(null);
+  const [retryingFailed, setRetryingFailed] = useState(false);
+
+  /** 模型配置保存/切换或连通测试成功后，若库内存在解析失败项则弹窗询问是否立即重试。 */
+  const promptRetryFailedIfNeeded = async () => {
+    try {
+      const count = await api.countFailedItems();
+      if (count > 0) {
+        setRetryFailedCount(count);
+      }
+    } catch {
+      // 计数读取失败不干扰模型保存主流程。
+    }
+  };
+
+  const confirmRetryFailed = async () => {
+    if (retryingFailed) {
+      return;
+    }
+    setRetryingFailed(true);
+    try {
+      const report = await api.reparseFailedItems();
+      setRetryFailedCount(null);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.items });
+      void queryClient.invalidateQueries({ queryKey: ["items-filtered"] });
+      if (report.queued > 0) {
+        const suffix =
+          report.skipped + report.failed > 0
+            ? `，${report.skipped + report.failed} 项已跳过`
+            : "";
+        pushToast(`已将 ${report.queued} 项失败素材加入解析队列${suffix}`);
+      } else {
+        pushToast("没有可重试的失败素材");
+      }
+    } catch (error) {
+      pushToast(`重试失败：${errorMessage(error)}`, "error");
+    } finally {
+      setRetryingFailed(false);
+    }
+  };
 
   const view: ModelSnapshot = snapshot ?? fromConfig(config.data);
   const active =
@@ -135,6 +176,7 @@ export function ModelSettingsPane() {
       setEditor(null);
       setFormError(null);
       setProbe(null);
+      void promptRetryFailedIfNeeded();
     }
   };
 
@@ -146,6 +188,7 @@ export function ModelSettingsPane() {
     const saved = await commit(view.entries, id, `已选用 ${target?.name ?? id}`);
     if (saved !== null) {
       setProbe(null);
+      void promptRetryFailedIfNeeded();
     }
   };
 
@@ -179,7 +222,11 @@ export function ModelSettingsPane() {
     setProbing(true);
     setProbe(null);
     try {
-      setProbe(await api.probeModel(active.id));
+      const outcome = await api.probeModel(active.id);
+      setProbe(outcome);
+      if (outcome.ok) {
+        void promptRetryFailedIfNeeded();
+      }
     } catch (error) {
       setProbe({
         ok: false,
@@ -443,6 +490,21 @@ export function ModelSettingsPane() {
           </button>
         </div>
       </div>
+
+      {retryFailedCount !== null && (
+        <ConfirmDialog
+          title="重新解析失败素材？"
+          description={`当前有 ${retryFailedCount} 项素材解析失败，是否立即重新解析？`}
+          confirmLabel={retryingFailed ? "正在提交…" : "立即重试"}
+          cancelLabel="暂不"
+          onConfirm={() => void confirmRetryFailed()}
+          onCancel={() => {
+            if (!retryingFailed) {
+              setRetryFailedCount(null);
+            }
+          }}
+        />
+      )}
     </div>
   );
 }

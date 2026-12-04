@@ -145,6 +145,26 @@
   flex: 0 0 auto;
 }
 
+.toast.has-action {
+  pointer-events: auto;
+}
+
+.toast-action {
+  margin-left: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--inv-ink) 32%, transparent);
+  background: color-mix(in srgb, var(--inv-ink) 12%, transparent);
+  color: var(--inv-ink);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.toast-action:hover {
+  background: color-mix(in srgb, var(--inv-ink) 22%, transparent);
+}
+
 .status-import {
   padding: 0;
   color: var(--hue-slate);

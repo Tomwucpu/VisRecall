@@ -39,7 +39,16 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     ),
     (11, include_str!("../migrations/0011_drop_ocr_boxes.sql")),
     (12, include_str!("../migrations/0012_prune_orphan_tags.sql")),
+    (
+        13,
+        include_str!("../migrations/0013_parse_status_redesign.sql"),
+    ),
 ];
+
+/// 需要重建表（关闭外键后重建并在提交前核验外键完整性）的迁移版本。
+fn requires_foreign_keys_off(version: i64) -> bool {
+    version == 13
+}
 
 const MIGRATIONS_TABLE: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (\n  version INTEGER PRIMARY KEY,\n  applied_at INTEGER NOT NULL\n)";
 
@@ -72,14 +81,48 @@ pub fn apply(conn: &mut Connection, root: &Path) -> Result<(), AppError> {
     }
 
     for (version, sql) in pending {
-        let tx = conn.transaction().map_err(db_error)?;
-        tx.execute_batch(sql).map_err(db_error)?;
-        tx.execute(
-            "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
-            params![version, now_millis()],
-        )
-        .map_err(db_error)?;
-        tx.commit().map_err(db_error)?;
+        let disable_fk = requires_foreign_keys_off(*version);
+        let prev_fk: i64 = if disable_fk {
+            conn.query_row("PRAGMA foreign_keys", [], |row| row.get(0))
+                .unwrap_or(1)
+        } else {
+            1
+        };
+        if disable_fk && prev_fk != 0 {
+            // SQLite 要求在事务外关闭外键，否则 DROP TABLE 重建会触发级联删除或报外键错误。
+            conn.execute_batch("PRAGMA foreign_keys = OFF;")
+                .map_err(db_error)?;
+        }
+
+        let outcome = (|| -> Result<(), AppError> {
+            let tx = conn.transaction().map_err(db_error)?;
+            tx.execute_batch(sql).map_err(db_error)?;
+            if disable_fk {
+                let mut check = tx.prepare("PRAGMA foreign_key_check").map_err(db_error)?;
+                let has_violation = check
+                    .query_map([], |_row| Ok(()))
+                    .map_err(db_error)?
+                    .next()
+                    .is_some();
+                if has_violation {
+                    return Err(AppError::Database(format!(
+                        "migration {version} violated foreign key constraints"
+                    )));
+                }
+            }
+            tx.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+                params![version, now_millis()],
+            )
+            .map_err(db_error)?;
+            tx.commit().map_err(db_error)?;
+            Ok(())
+        })();
+
+        if disable_fk && prev_fk != 0 {
+            let _ = conn.execute_batch("PRAGMA foreign_keys = ON;");
+        }
+        outcome?;
 
         tracing::info!(version, "applied database migration");
     }
@@ -417,6 +460,106 @@ mod tests {
             .map(Result::unwrap)
             .collect();
         assert_eq!(remaining, vec!["t-keep".to_string()]);
+    }
+
+    /// 0013：重建 items 约束并迁移状态；保留 rowid、AUTOINCREMENT 序列与全部外键子表行。
+    #[test]
+    fn migration_0013_redesigns_parse_status_and_preserves_relations() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut conn = open_file_db(dir.path());
+        conn.execute_batch(MIGRATIONS_TABLE).unwrap();
+        for (version, sql) in MIGRATIONS.iter().take(12) {
+            conn.execute_batch(sql).unwrap();
+            conn.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+                params![version, now_millis()],
+            )
+            .unwrap();
+        }
+
+        // 造带间隙的 rowid 与多种状态组合：
+        conn.execute_batch(
+            "INSERT INTO items (rowid, id, kind, status, captured_at, original_path, content_hash, created_at, updated_at) VALUES
+               (5,  'img-pending', 'image', 'pending', 1, 'a.png', 'h1', 0, 0),
+               (8,  'img-ready-no-ai', 'image', 'ready', 2, 'b.png', 'h2', 0, 0),
+               (12, 'img-ready-vlm', 'image', 'ready', 3, 'c.png', 'h3', 0, 0),
+               (15, 'txt-ready-no-insight', 'text', 'ready', 4, 'd.txt', 'h4', 0, 0),
+               (18, 'lnk-ready', 'link', 'ready', 5, '', 'h5', 0, 0),
+               (20, 'img-parsing', 'image', 'parsing', 6, 'e.png', 'h6', 0, 0),
+               (25, 'img-failed', 'image', 'failed', 7, 'f.png', 'h7', 0, 0);
+             INSERT INTO insights (item_id, summary, summary_source, model_provider, updated_at) VALUES
+               ('img-ready-no-ai', 'ocr text', 'ocr', NULL, 0),
+               ('img-ready-vlm', 'ai desc', 'vlm', 'vlm-primary', 0);
+             INSERT INTO tags (id, name, source, created_at) VALUES ('t1', 'work', 'manual', 0);
+             INSERT INTO item_tags (item_id, tag_id, origin, created_at) VALUES ('img-ready-vlm', 't1', 'manual', 0);
+             INSERT INTO snippet_html (item_id, html, created_at) VALUES ('txt-ready-no-insight', '<p>hi</p>', 0);",
+        )
+        .unwrap();
+
+        apply(&mut conn, dir.path()).unwrap();
+
+        // 外键开关必须已恢复为 ON
+        let fk: i64 = conn
+            .query_row("PRAGMA foreign_keys", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(fk, 1);
+
+        // 状态转换与 rowid 完整保留
+        let mut stmt = conn
+            .prepare("SELECT rowid, id, status FROM items ORDER BY rowid")
+            .unwrap();
+        let rows: Vec<(i64, String, String)> = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                (5, "img-pending".into(), "failed".into()),
+                (8, "img-ready-no-ai".into(), "unparsed".into()),
+                (12, "img-ready-vlm".into(), "ready".into()),
+                (15, "txt-ready-no-insight".into(), "unparsed".into()),
+                (18, "lnk-ready".into(), "ready".into()),
+                (20, "img-parsing".into(), "parsing".into()),
+                (25, "img-failed".into(), "failed".into()),
+            ]
+        );
+
+        // 子表记录未被级联删除
+        let tag_links: i64 = conn
+            .query_row("SELECT COUNT(*) FROM item_tags", [], |row| row.get(0))
+            .unwrap();
+        let insights: i64 = conn
+            .query_row("SELECT COUNT(*) FROM insights", [], |row| row.get(0))
+            .unwrap();
+        let htmls: i64 = conn
+            .query_row("SELECT COUNT(*) FROM snippet_html", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(tag_links, 1);
+        assert_eq!(insights, 2);
+        assert_eq!(htmls, 1);
+
+        // CHECK 约束已更新：pending 被拒，unparsed 可写，且 AUTOINCREMENT 续接 > 25
+        assert!(conn
+            .execute(
+                "INSERT INTO items (id, kind, status, captured_at, original_path, content_hash, created_at, updated_at)
+                 VALUES ('bad', 'image', 'pending', 8, 'x.png', 'hx', 0, 0)",
+                [],
+            )
+            .is_err());
+        conn.execute(
+            "INSERT INTO items (id, kind, status, captured_at, original_path, content_hash, created_at, updated_at)
+             VALUES ('good', 'image', 'unparsed', 9, 'y.png', 'hy', 0, 0)",
+            [],
+        )
+        .unwrap();
+        let new_rowid: i64 = conn
+            .query_row("SELECT rowid FROM items WHERE id = 'good'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert!(new_rowid > 25);
     }
 
     #[test]

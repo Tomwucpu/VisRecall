@@ -10,11 +10,14 @@ import { ModelSettingsPane } from "./ModelSettingsPane";
 import { ImportSourcesPane } from "./ImportSourcesPane";
 import { StartupSettingsPane } from "./StartupSettingsPane";
 
+export type SettingsPaneId = "general" | "capture" | "sources" | "storage" | "models";
+
 type Props = {
   onClose: () => void;
+  initialPane?: SettingsPaneId;
 };
 
-type PaneId = "general" | "capture" | "sources" | "storage" | "models";
+type PaneId = SettingsPaneId;
 
 const PANE_META: Record<PaneId, { title: string; sub: string }> = {
   general: { title: "通用", sub: "应用启动" },
@@ -117,8 +120,11 @@ function comboOf(event: React.KeyboardEvent): string | null {
  * 容量/保留走库内 `settings` 表，清空与孤儿清理是不可恢复操作，确认词判断都在 Rust 侧。
  * 写失败一律「提示 + 回滚显示值」，不留下「界面显示已保存、实际没落盘」的状态。
  */
-export function SettingsDialog({ onClose }: Props) {
-  const [pane, setPane] = useState<PaneId>("capture");
+export function SettingsDialog({ onClose, initialPane = "capture" }: Props) {
+  const [pane, setPane] = useState<PaneId>(initialPane);
+  useEffect(() => {
+    setPane(initialPane);
+  }, [initialPane]);
   const [savingStartupMode, setSavingStartupMode] = useState(false);
   const [savingCapture, setSavingCapture] = useState(false);
   const captureHintId = useId();

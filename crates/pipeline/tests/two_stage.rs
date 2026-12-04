@@ -42,7 +42,7 @@ impl PipelineEvents for Events {
             .push(format!("enriched:{item_id}"));
     }
 
-    fn item_pending(&self, item_id: &str) {
+    fn item_status_changed(&self, item_id: &str) {
         self.pending.lock().unwrap().push(item_id.to_string());
     }
 
@@ -113,6 +113,7 @@ impl Harness {
             vision: self.vision.clone(),
             text: self.text.clone(),
             runtime: self.runtime.handle().clone(),
+            cloud_breaker: Arc::new(visrecall_pipeline::CloudCircuitBreaker::new()),
         })
     }
 
@@ -356,7 +357,7 @@ fn ocr_failure_still_indexes_metadata() {
 }
 
 #[test]
-fn vlm_retryable_failure_marks_pending_after_three_attempts() {
+fn vlm_retryable_failure_marks_failed_after_three_attempts() {
     let harness = Harness::new(
         FakeOcr::with_text("发票号码 00329181"),
         FakeVision::failing(FakeFail::Provider("503".into())),
@@ -372,10 +373,10 @@ fn vlm_retryable_failure_marks_pending_after_three_attempts() {
     let handle = harness.spawn();
     assert!(
         wait_until(
-            || harness.library.get_item(&item).unwrap().unwrap().status == ItemStatus::Pending,
+            || harness.library.get_item(&item).unwrap().unwrap().status == ItemStatus::Failed,
             Duration::from_secs(5)
         ),
-        "3 次失败后应 pending"
+        "3 次失败后应 failed"
     );
     handle.shutdown();
 
@@ -394,21 +395,29 @@ fn vlm_retryable_failure_marks_pending_after_three_attempts() {
 }
 
 #[test]
-fn vlm_config_error_marks_pending_without_retry() {
+fn vlm_config_error_marks_failed_without_retry_and_trips_circuit_breaker() {
     let harness = Harness::new(
         FakeOcr::with_text("报错原文"),
         FakeVision::failing(FakeFail::Config("HTTP 401".into())),
     );
     harness.library.set_cloud_image_ai(true).unwrap();
-    let item = harness.insert_image("hash-401", "登录页");
+    let item1 = harness.insert_image("hash-401-a", "登录页1");
+    let item2 = harness.insert_image("hash-401-b", "登录页2");
     harness
         .library
-        .enqueue_stage(&item, STAGE_VLM, PRIORITY_NEW)
+        .enqueue_stage(&item1, STAGE_VLM, PRIORITY_NEW)
+        .unwrap();
+    harness
+        .library
+        .enqueue_stage(&item2, STAGE_VLM, PRIORITY_NEW)
         .unwrap();
 
     let handle = harness.spawn();
     assert!(wait_until(
-        || harness.library.get_item(&item).unwrap().unwrap().status == ItemStatus::Pending,
+        || {
+            harness.library.get_item(&item1).unwrap().unwrap().status == ItemStatus::Failed
+                && harness.library.get_item(&item2).unwrap().unwrap().status == ItemStatus::Failed
+        },
         Duration::from_secs(5)
     ));
     handle.shutdown();
@@ -416,11 +425,14 @@ fn vlm_config_error_marks_pending_without_retry() {
     assert_eq!(
         harness.vision.calls.load(Ordering::SeqCst),
         1,
-        "401 不得重试"
+        "401 熔断后第二条素材不得再发请求"
     );
-    let job = &harness.library.jobs_for_stage(&item, STAGE_VLM).unwrap()[0];
-    assert_eq!(job.state, JobState::Failed);
-    assert!(job.last_error.as_deref().unwrap().contains("401"));
+    let job1 = &harness.library.jobs_for_stage(&item1, STAGE_VLM).unwrap()[0];
+    let job2 = &harness.library.jobs_for_stage(&item2, STAGE_VLM).unwrap()[0];
+    assert_eq!(job1.state, JobState::Failed);
+    assert_eq!(job2.state, JobState::Failed);
+    assert!(job1.last_error.as_deref().unwrap().contains("401"));
+    assert!(job2.last_error.as_deref().unwrap().contains("401"));
 }
 
 #[test]
@@ -574,9 +586,9 @@ fn text_item_gets_extractive_summary_and_full_text_in_fts() {
     assert_eq!(insight.summary_source, SummarySource::Vlm);
 }
 
-/// 默认关闭：即使队列里有文本的 `vlm` 任务（旧队列 / 重新解析），也不得上云。
+/// 默认关闭：即使队列里有文本的 `vlm` 任务（旧队列 / 排队期间关开关），也不得上云，置为 `unparsed`。
 #[test]
-fn text_vlm_is_skipped_when_cloud_text_ai_is_disabled() {
+fn text_vlm_marks_unparsed_when_cloud_text_ai_is_disabled() {
     let harness = Harness::new(FakeOcr::empty(), FakeVision::typical("摘要", &[]));
     let item = harness.insert_text("hash-off", "本地摘录即可，不上传");
     assert!(!harness.library.cloud_text_ai_enabled(), "默认必须关闭");
@@ -595,7 +607,7 @@ fn text_vlm_is_skipped_when_cloud_text_ai_is_disabled() {
             || job_state(&harness, &item, STAGE_VLM) == Some(JobState::Succeeded),
             Duration::from_secs(5)
         ),
-        "关闭时 vlm 任务应被跳过而不是失败"
+        "关闭时 vlm 任务应正常结束而不是失败"
     );
     handle.shutdown();
 
@@ -606,12 +618,8 @@ fn text_vlm_is_skipped_when_cloud_text_ai_is_disabled() {
     );
     assert_eq!(
         harness.library.get_item(&item).unwrap().unwrap().status,
-        ItemStatus::Ready,
-        "跳过不等于失败：素材保持 ready"
-    );
-    assert!(
-        harness.events.pending.lock().unwrap().is_empty(),
-        "关闭时不得产生「待重试」噪音"
+        ItemStatus::Unparsed,
+        "开关关闭：素材应记为 unparsed（未 AI 解析）"
     );
     let insight = harness.library.insight_get(&item).unwrap().unwrap();
     assert_eq!(
@@ -621,9 +629,9 @@ fn text_vlm_is_skipped_when_cloud_text_ai_is_disabled() {
     );
 }
 
-/// 开关打开但模型不可用（未配置 / 无 Key）：同样不上云，也不制造 pending。
+/// 开关打开但模型不可用（未配置 / 无 Key）：标记为解析失败（failed）并记录配置错误。
 #[test]
-fn text_vlm_is_skipped_when_text_provider_is_not_ready() {
+fn text_vlm_marks_failed_when_text_provider_is_not_ready() {
     let harness = Harness::with_text(
         FakeOcr::empty(),
         FakeVision::typical("摘要", &[]),
@@ -643,24 +651,29 @@ fn text_vlm_is_skipped_when_text_provider_is_not_ready() {
     let handle = harness.spawn();
     assert!(
         wait_until(
-            || job_state(&harness, &item, STAGE_VLM) == Some(JobState::Succeeded),
+            || job_state(&harness, &item, STAGE_VLM) == Some(JobState::Failed),
             Duration::from_secs(5)
         ),
-        "没有可用模型时应跳过而不是失败重试"
+        "开关打开但无可用模型时应标记为失败"
     );
     handle.shutdown();
 
     assert_eq!(harness.text.calls.load(Ordering::SeqCst), 0);
     assert_eq!(
         harness.library.get_item(&item).unwrap().unwrap().status,
-        ItemStatus::Ready
+        ItemStatus::Failed
     );
-    assert!(harness.events.pending.lock().unwrap().is_empty());
+    let job = &harness.library.jobs_for_stage(&item, STAGE_VLM).unwrap()[0];
+    assert!(job
+        .last_error
+        .as_deref()
+        .unwrap_or("")
+        .contains("no model configured"));
 }
 
-/// 图片开关默认关闭：即使队列里有图片的 `vlm` 任务（旧队列 / 重新解析），也不得上云。
+/// 图片开关默认关闭：即使队列里有图片的 `vlm` 任务（旧队列 / 排队期间关开关），也不得上云，置为 `unparsed`。
 #[test]
-fn image_vlm_is_skipped_when_cloud_image_ai_is_disabled() {
+fn image_vlm_marks_unparsed_when_cloud_image_ai_is_disabled() {
     let harness = Harness::new(FakeOcr::empty(), FakeVision::typical("摘要", &[]));
     let item = harness.insert_image("hash-img-off", "本地图片");
     assert!(!harness.library.cloud_image_ai_enabled(), "默认必须关闭");
@@ -675,7 +688,7 @@ fn image_vlm_is_skipped_when_cloud_image_ai_is_disabled() {
             || job_state(&harness, &item, STAGE_VLM) == Some(JobState::Succeeded),
             Duration::from_secs(5)
         ),
-        "关闭时 vlm 任务应被跳过而不是失败"
+        "关闭时 vlm 任务应正常结束而不是失败"
     );
     handle.shutdown();
 
@@ -686,15 +699,14 @@ fn image_vlm_is_skipped_when_cloud_image_ai_is_disabled() {
     );
     assert_eq!(
         harness.library.get_item(&item).unwrap().unwrap().status,
-        ItemStatus::Ready,
-        "跳过不等于失败：素材保持 ready"
+        ItemStatus::Unparsed,
+        "开关关闭：素材应记为 unparsed（未 AI 解析）"
     );
-    assert!(harness.events.pending.lock().unwrap().is_empty());
 }
 
-/// 图片开关开启但模型不可用：跳过并保持 ready，不制造「待重试」。
+/// 图片开关开启但模型不可用：标记为解析失败（failed）并记录配置错误。
 #[test]
-fn image_vlm_is_skipped_when_vision_provider_is_not_ready() {
+fn image_vlm_marks_failed_when_vision_provider_is_not_ready() {
     let harness = Harness::new(FakeOcr::empty(), FakeVision::not_ready());
     harness.library.set_cloud_image_ai(true).unwrap();
     let item = harness.insert_image("hash-img-nomodel", "没有模型");
@@ -706,19 +718,24 @@ fn image_vlm_is_skipped_when_vision_provider_is_not_ready() {
     let handle = harness.spawn();
     assert!(
         wait_until(
-            || job_state(&harness, &item, STAGE_VLM) == Some(JobState::Succeeded),
+            || job_state(&harness, &item, STAGE_VLM) == Some(JobState::Failed),
             Duration::from_secs(5)
         ),
-        "没有可用视觉模型时应跳过而不是失败重试"
+        "开关打开但无可用视觉模型时应标记为失败"
     );
     handle.shutdown();
 
     assert_eq!(harness.vision.calls.load(Ordering::SeqCst), 0);
     assert_eq!(
         harness.library.get_item(&item).unwrap().unwrap().status,
-        ItemStatus::Ready
+        ItemStatus::Failed
     );
-    assert!(harness.events.pending.lock().unwrap().is_empty());
+    let job = &harness.library.jobs_for_stage(&item, STAGE_VLM).unwrap()[0];
+    assert!(job
+        .last_error
+        .as_deref()
+        .unwrap_or("")
+        .contains("no model configured"));
 }
 
 #[test]
@@ -931,7 +948,7 @@ fn ocr_does_not_overwrite_user_edited_text_or_boxes() {
         .unwrap();
     let handle = harness.spawn();
     assert!(wait_until(
-        || harness.library.get_item(&item).unwrap().unwrap().status == ItemStatus::Ready,
+        || harness.library.get_item(&item).unwrap().unwrap().status == ItemStatus::Unparsed,
         Duration::from_secs(5)
     ));
     handle.shutdown();
@@ -985,7 +1002,7 @@ fn missing_reference_text_file_preserves_fts_and_exits_parsing_without_retrying(
 
     let handle = harness.spawn();
     assert!(wait_until(
-        || harness.library.get_item(&item.id).unwrap().unwrap().status == ItemStatus::Ready,
+        || harness.library.get_item(&item.id).unwrap().unwrap().status == ItemStatus::Unparsed,
         Duration::from_secs(5)
     ));
     let rowid = harness.library.item_rowid(&item.id).unwrap().unwrap();

@@ -246,6 +246,50 @@ impl Library {
         Ok(out)
     }
 
+    /// 某素材最近一条失败任务（供详情面板展示失败原因）。
+    pub fn latest_failed_job_for_item(&self, item_id: &str) -> Result<Option<Job>, AppError> {
+        let conn = self.conn()?;
+        conn.query_row(
+            &format!(
+                "SELECT {JOB_COLUMNS} FROM jobs
+                 WHERE item_id = ?1 AND state = 'failed'
+                 ORDER BY revision DESC, updated_at DESC, rowid DESC
+                 LIMIT 1"
+            ),
+            [item_id],
+            row_to_job,
+        )
+        .optional()
+        .map_err(db_error)
+    }
+
+    /// 判断某条素材是否已具备完整的本地派生索引（FTS 行 + 当前活跃向量表行）。
+    pub fn item_has_local_index(&self, item_id: &str) -> Result<bool, AppError> {
+        let Some(rowid) = self.item_rowid(item_id)? else {
+            return Ok(false);
+        };
+        let table = self.active_vector_table();
+        let conn = self.conn()?;
+        let has_fts: i64 = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM items_fts WHERE rowid = ?1)",
+                [rowid],
+                |row| row.get(0),
+            )
+            .map_err(db_error)?;
+        if has_fts == 0 {
+            return Ok(false);
+        }
+        let has_vec: i64 = conn
+            .query_row(
+                &format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE rowid = ?1)"),
+                [rowid],
+                |row| row.get(0),
+            )
+            .map_err(db_error)?;
+        Ok(has_vec != 0)
+    }
+
     /// 该 `content_hash` 是否已有可复用的解析结果（Task 2 的 `insight_by_content_hash`
     /// 的姊妹函数：这里返回素材 id，供 `ocr` handler 复用整段 insight）。
     pub fn item_id_by_content_hash(&self, content_hash: &str) -> Result<Option<String>, AppError> {

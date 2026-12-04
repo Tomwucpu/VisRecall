@@ -46,6 +46,7 @@ impl Harness {
             vision: Arc::new(FakeVision::typical("摘要", &["标签"])),
             text: Arc::new(FakeText::new("文本摘要", &[])),
             runtime: self.runtime.handle().clone(),
+            cloud_breaker: Arc::new(visrecall_pipeline::CloudCircuitBreaker::new()),
         })
     }
 
@@ -228,13 +229,17 @@ fn rebuild_keeps_old_table_when_row_count_mismatches() {
 }
 
 #[test]
-fn startup_checks_repair_index_rows_without_retrying_pending_items() {
+fn startup_checks_repair_index_rows_without_retrying_failed_items() {
     let harness = Harness::new();
     let broken = harness.insert_image("h-broken", "缺索引");
-    let pending = harness.insert_image("h-pending", "待重试");
     harness
         .library
-        .update_status(&pending, ItemStatus::Pending, None)
+        .update_status(&broken, ItemStatus::Ready, None)
+        .unwrap();
+    let failed = harness.insert_image("h-failed", "解析失败");
+    harness
+        .library
+        .update_status(&failed, ItemStatus::Failed, None)
         .unwrap();
 
     let report = run_startup_checks(&harness.library).unwrap();
@@ -247,14 +252,63 @@ fn startup_checks_repair_index_rows_without_retrying_pending_items() {
         .unwrap();
     assert_eq!(index_jobs.len(), 1);
     assert_eq!(index_jobs[0].state, JobState::Queued);
-    // 只补派生索引：启动不再把 pending 素材重新入队 vlm。
+    // 只补派生索引：启动不自动把 failed 素材重新入队 vlm。
     assert!(
         harness
             .library
-            .jobs_for_stage(&pending, STAGE_VLM)
+            .jobs_for_stage(&failed, STAGE_VLM)
             .unwrap()
             .is_empty(),
-        "pending 素材不应在启动时自动重试"
+        "failed 素材不应在启动时自动重试"
+    );
+}
+
+#[test]
+fn startup_checks_recover_orphan_parsing_items() {
+    let harness = Harness::new();
+    // 场景 1：图片停在 parsing，无任何活跃任务且无本地索引 → 补排 ocr
+    let orphan_no_index = harness.insert_image("h-orphan-1", "崩溃孤儿");
+    // 场景 2：图片停在 parsing，已有本地索引但云端开关关闭 → 直接收口为 unparsed
+    let orphan_indexed = harness.insert_image("h-orphan-2", "已索引未收口");
+    let rowid = harness.library.item_rowid(&orphan_indexed).unwrap().unwrap();
+    let table = harness.library.active_vector_table();
+    let vec8 = visrecall_domain::vector_math::quantize_i8(&[1.0; 8]);
+    harness
+        .library
+        .write_index_tx(|tx| {
+            visrecall_library::fts_upsert_tx(
+                tx,
+                rowid,
+                &visrecall_library::FtsColumns {
+                    title: "已索引",
+                    summary: "",
+                    ocr_text: "",
+                    note: "",
+                    tags: "",
+                    entities: "",
+                    original_text: "",
+                },
+            )?;
+            visrecall_library::vector_upsert_tx(tx, &table, rowid, &vec8, 8, FakeEmbed::ID)
+        })
+        .unwrap();
+
+    let _report = run_startup_checks(&harness.library).unwrap();
+
+    let ocr_jobs = harness
+        .library
+        .jobs_for_stage(&orphan_no_index, visrecall_pipeline::STAGE_OCR)
+        .unwrap();
+    assert_eq!(ocr_jobs.len(), 1, "缺索引孤儿应补排 ocr");
+    assert_eq!(
+        harness
+            .library
+            .get_item(&orphan_indexed)
+            .unwrap()
+            .unwrap()
+            .status,
+        ItemStatus::Unparsed,
+        "开关关闭且已索引的孤儿应直接收口为 unparsed"
     );
 }
 

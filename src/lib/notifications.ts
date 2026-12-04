@@ -77,8 +77,20 @@ export function describeJobFailure(payload: unknown): string {
     typeof model === "string" && model !== "" ? `「${model}」` : "";
   const detail = (() => {
     switch (code) {
-      case "PROVIDER_CONFIG":
+      case "PROVIDER_CONFIG": {
+        const lower = typeof message === "string" ? message.toLowerCase() : "";
+        if (
+          lower.includes("no model configured") ||
+          lower.includes("no vision provider") ||
+          lower.includes("no text provider")
+        ) {
+          return "尚未配置云端模型，请在 设置 → 模型 中添加";
+        }
+        if (lower.includes("api key unavailable")) {
+          return "无法读取模型密钥，请在 设置 → 模型 中检查";
+        }
         return "密钥或地址配置错误，请在 设置 → 模型 中检查";
+      }
       case "SCHEMA_VIOLATION":
         return "模型返回格式异常";
       case "MODEL_NOT_READY":
@@ -117,13 +129,18 @@ function shouldShowJobFailure(text: string, now: number): boolean {
   return true;
 }
 
+export type NotificationHandlers = {
+  /** 点击配置错误提示中的「去设置」时打开模型设置分栏。 */
+  onOpenModelSettings?: () => void;
+};
+
 /**
  * 订阅通知类事件，返回清理函数。
  *
  * 与 `subscribeAppEvents` 同样的「先标记 disposed、再在途退订」写法，
  * 保证 StrictMode 的重复挂载不会留下重复提示。
  */
-export function subscribeNotifications(): () => void {
+export function subscribeNotifications(handlers?: NotificationHandlers): () => void {
   let disposed = false;
   const unlisteners: UnlistenFn[] = [];
 
@@ -170,7 +187,17 @@ export function subscribeNotifications(): () => void {
   bind("job_failed", (payload) => {
     const text = describeJobFailure(payload);
     if (shouldShowJobFailure(text, Date.now())) {
-      pushToast(text, "error");
+      const { stage, code } =
+        typeof payload === "object" && payload !== null
+          ? (payload as { stage?: unknown; code?: unknown })
+          : {};
+      const action =
+        stage === "vlm" &&
+        code === "PROVIDER_CONFIG" &&
+        handlers?.onOpenModelSettings !== undefined
+          ? { label: "去设置", onClick: handlers.onOpenModelSettings }
+          : undefined;
+      pushToast(text, "error", action);
     }
   });
 

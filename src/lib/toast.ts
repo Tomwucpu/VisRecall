@@ -6,17 +6,25 @@
  */
 export type ToastTone = "info" | "error";
 
+export type ToastAction = {
+  label: string;
+  onClick: () => void;
+};
+
 export type ToastItem = {
   id: number;
   message: string;
   tone: ToastTone;
+  action?: ToastAction;
 };
 
 const LIFETIME_MS: Record<ToastTone, number> = {
   info: 2600,
-  // 错误要留够阅读时间：文案里带「阶段 02 提供」这类信息，一闪而过等于没说。
+  // 错误要留够阅读时间：文案里带操作指引，一闪而过等于没说。
   error: 4200,
 };
+
+const ACTION_LIFETIME_MS = 6500;
 
 let sequence = 0;
 let items: ToastItem[] = [];
@@ -43,26 +51,35 @@ function remove(id: number): void {
 }
 
 /** 推一条提示；同样的文案正在显示时不叠加，只重置计时。 */
-export function pushToast(message: string, tone: ToastTone = "info"): number {
+export function pushToast(
+  message: string,
+  tone: ToastTone = "info",
+  action?: ToastAction,
+): number {
+  const lifetime = action !== undefined ? Math.max(LIFETIME_MS[tone], ACTION_LIFETIME_MS) : LIFETIME_MS[tone];
   const existing = items.find((item) => item.message === message && item.tone === tone);
   if (existing !== undefined) {
     const timer = timers.get(existing.id);
     if (timer !== undefined) {
       clearTimeout(timer);
     }
+    if (action !== undefined && existing.action !== action) {
+      items = items.map((item) => (item.id === existing.id ? { ...item, action } : item));
+      notify();
+    }
     timers.set(
       existing.id,
-      setTimeout(() => remove(existing.id), LIFETIME_MS[tone]),
+      setTimeout(() => remove(existing.id), lifetime),
     );
     return existing.id;
   }
 
   sequence += 1;
   const id = sequence;
-  items = [...items, { id, message, tone }];
+  items = [...items, action !== undefined ? { id, message, tone, action } : { id, message, tone }];
   timers.set(
     id,
-    setTimeout(() => remove(id), LIFETIME_MS[tone]),
+    setTimeout(() => remove(id), lifetime),
   );
   notify();
   return id;
