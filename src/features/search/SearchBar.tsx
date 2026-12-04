@@ -21,7 +21,7 @@ export function SearchBar({
   onChange,
   busy = false,
   semanticReady = true,
-  placeholder = "搜索素材：发票 上个月 橙色 漏斗图 #工作",
+  placeholder = "搜索素材...",
 }: Props) {
   const inputRef = useRef<HTMLInputElement | null>(null);
 
@@ -40,7 +40,19 @@ export function SearchBar({
   return (
     <div className="search-bar">
       <span className="search-icon" aria-hidden="true">
-        ⌕
+        <svg
+          width="15"
+          height="15"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.9"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <circle cx="11" cy="11" r="7.5" />
+          <path d="M20 20l-3.65-3.65" />
+        </svg>
       </span>
       <input
         ref={inputRef}

@@ -1,61 +1,47 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { kindLabel, statusLabel } from "../../lib/format";
 import {
   KIND_OPTIONS,
+  SORT_OPTIONS,
   STATUS_OPTIONS,
-  TIME_PRESET_OPTIONS,
   type FilterPillKey,
+  type SortOption,
 } from "../../lib/filters";
+import { ActiveFilterChips } from "./ActiveFilterChips";
+import {
+  CategoryIcon,
+  CheckboxVisual,
+  CheckMarkIcon,
+  ChevronDownIcon,
+  CloseXIcon,
+  SearchIcon,
+  SelectModeIcon,
+  SortIcon,
+} from "./FilterIcons";
+import { TimeFilterPanel } from "./TimeFilterPanel";
 import type { ItemFiltersController } from "./useItemFilters";
+
+type DropdownKey = FilterPillKey | "sort";
 
 type Props = {
   controller: ItemFiltersController;
   /** 侧栏标签云（没有标签时面板显示占位）。 */
   tagOptions: string[];
+  /** 左侧主标题（如「全部素材」/「筛选结果」/「检索结果」）。 */
+  title?: string;
+  /** 标题旁的数量徽标文案（如「 42 项」/「已加载 12 项」）。 */
+  countLabel?: string;
+  /** 当前排序方式（与 `onSortChange` 成对传入时展示排序切换下拉）。 */
+  sort?: SortOption;
+  onSortChange?: (sort: SortOption) => void;
+  /** 多选模式状态（与 `onToggleSelectionMode` 成对传入时展示选择按钮）。 */
+  selectionMode?: boolean;
+  onToggleSelectionMode?: () => void;
+  /** 是否在卡片底部内嵌已选筛选条件条，默认 `true`。 */
+  showActiveBar?: boolean;
 };
 
-/** 一个筛选 pill + 浮层面板的通用外壳。 */
-function Pill({
-  label,
-  count,
-  open,
-  onToggle,
-  buttonRef,
-  children,
-}: {
-  label: string;
-  count: number;
-  open: boolean;
-  onToggle: () => void;
-  buttonRef: (node: HTMLButtonElement | null) => void;
-  children: ReactNode;
-}) {
-  return (
-    <div className="filter-pill-wrap">
-      <button
-        ref={buttonRef}
-        type="button"
-        className={`filter-pill${count > 0 ? " is-active" : ""}`}
-        aria-expanded={open}
-        aria-haspopup="dialog"
-        onClick={onToggle}
-      >
-        <span>{label}</span>
-        {count > 0 && <span className="filter-pill-count">{count}</span>}
-        <svg width="8" height="8" viewBox="0 0 10 10" aria-hidden="true">
-          <path d="M1.6 3.2L5 6.6l3.4-3.4" fill="none" stroke="currentColor" strokeWidth="1.3" />
-        </svg>
-      </button>
-      {open && (
-        <div className="filter-panel" role="dialog" aria-label={`${label}筛选`}>
-          {children}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** 复选行；用原生 checkbox，键盘与读屏都不用额外适配。 */
+/** 复选行：视觉复刻原型圆角复选框，同时保留原生 `<input type="checkbox">` 无障碍语义。 */
 function CheckRow({
   checked,
   label,
@@ -66,24 +52,36 @@ function CheckRow({
   onChange: () => void;
 }) {
   return (
-    <label className="filter-option">
-      <input type="checkbox" checked={checked} onChange={onChange} />
-      <span>{label}</span>
+    <label className={`fb-option${checked ? " is-checked" : ""}`}>
+      <input type="checkbox" className="sr-only" checked={checked} onChange={onChange} />
+      <CheckboxVisual checked={checked} />
+      <span className="fb-option-label">{label}</span>
     </label>
   );
 }
 
 /**
- * 筛选条：类型 / 时间 / 标签 / 状态四个 pill，各自展开浮层面板。
- *
- * 面板内是「立即生效」的多选：勾一个就刷新结果，不设「应用」按钮——用户
- * 期待的是筛子实时收紧，而不是表单提交。点面板外、按 Esc 或再点 pill 关闭。
+ * 统一卡片式素材筛选栏（复刻 `docs/prototype/code_artifact.html`）：
+ * 左侧标题与计数 + 中部四维下拉（类型 / 时间 / 标签 / 状态）+ 右侧排序与选择 + 底部已选条件条。
  */
-export function FilterBar({ controller, tagOptions }: Props) {
-  const [open, setOpen] = useState<FilterPillKey | null>(null);
-  const rootRef = useRef<HTMLDivElement | null>(null);
-  const buttons = useRef<Partial<Record<FilterPillKey, HTMLButtonElement | null>>>({});
+export function FilterBar({
+  controller,
+  tagOptions,
+  title,
+  countLabel,
+  sort,
+  onSortChange,
+  selectionMode = false,
+  onToggleSelectionMode,
+  showActiveBar = true,
+}: Props) {
+  const [open, setOpen] = useState<DropdownKey | null>(null);
+  const [tagKeyword, setTagKeyword] = useState("");
+  const rootRef = useRef<HTMLElement | null>(null);
+  const tagSearchRef = useRef<HTMLInputElement | null>(null);
+  const buttons = useRef<Partial<Record<DropdownKey, HTMLButtonElement | null>>>({});
 
+  // 点击面板外关闭当前展开的下拉框。
   useEffect(() => {
     if (open === null) {
       return;
@@ -97,7 +95,18 @@ export function FilterBar({ controller, tagOptions }: Props) {
     return () => document.removeEventListener("mousedown", onPointerDown);
   }, [open]);
 
-  const toggle = (key: FilterPillKey) => {
+  // 打开标签面板时自动聚焦搜索框；关闭后清空搜索词。
+  useEffect(() => {
+    if (open === "tags") {
+      const timer = window.setTimeout(() => {
+        tagSearchRef.current?.focus();
+      }, 40);
+      return () => window.clearTimeout(timer);
+    }
+    setTagKeyword("");
+  }, [open]);
+
+  const toggle = (key: DropdownKey) => {
     setOpen((current) => {
       if (current === key) {
         buttons.current[key]?.focus();
@@ -115,167 +124,326 @@ export function FilterBar({ controller, tagOptions }: Props) {
     }
   };
 
-  const { state, counts } = controller;
+  const { state, counts, timeLabel } = controller;
+
+  const trimmedKeyword = tagKeyword.trim();
+  const filteredTags = useMemo(() => {
+    if (trimmedKeyword.length === 0) {
+      return tagOptions;
+    }
+    const lower = trimmedKeyword.toLowerCase();
+    return tagOptions.filter((tag) => tag.toLowerCase().includes(lower));
+  }, [tagOptions, trimmedKeyword]);
+
+  const currentSortLabel =
+    SORT_OPTIONS.find((item) => item.id === (sort ?? "latest"))?.label ?? "最新添加";
+
+  const hasHeader = title !== undefined || countLabel !== undefined;
+  const hasRight = onSortChange !== undefined || onToggleSelectionMode !== undefined;
 
   return (
-    <div
-      className="filter-bar"
+    <section
+      aria-label="素材筛选栏"
+      className="fb-card"
       ref={rootRef}
       onKeyDown={(event) => {
-        if (event.key === "Escape") {
+        if (event.key === "Escape" && open !== null) {
           event.stopPropagation();
           close();
         }
       }}
     >
-      <span className="filter-bar-label">筛选</span>
+      {/* 主工具栏行 */}
+      <div className="fb-toolbar">
+        {hasHeader && (
+          <>
+            <div className="fb-head">
+              {title !== undefined && <h1 className="fb-title">{title}</h1>}
+              {countLabel !== undefined && <span className="fb-count">{countLabel}</span>}
+            </div>
+            <div className="fb-divider" aria-hidden="true" />
+          </>
+        )}
 
-      <Pill
-        label="类型"
-        count={counts.kinds}
-        open={open === "kinds"}
-        onToggle={() => toggle("kinds")}
-        buttonRef={(node) => {
-          buttons.current.kinds = node;
-        }}
-      >
-        {KIND_OPTIONS.map((kind) => (
-          <CheckRow
-            key={kind}
-            checked={state.kinds.includes(kind)}
-            label={kindLabel(kind)}
-            onChange={() => controller.toggleKind(kind)}
-          />
-        ))}
-        <div className="filter-panel-foot">
-          <button type="button" onClick={() => KIND_OPTIONS.forEach((kind) => state.kinds.includes(kind) && controller.toggleKind(kind))}>
-            清空
-          </button>
-        </div>
-      </Pill>
-
-      <Pill
-        label="时间"
-        count={counts.time}
-        open={open === "time"}
-        onToggle={() => toggle("time")}
-        buttonRef={(node) => {
-          buttons.current.time = node;
-        }}
-      >
-        <div className="filter-preset-grid">
-          {TIME_PRESET_OPTIONS.map((option) => (
+        {/* 中部：筛选维度组（类型 / 时间 / 标签 / 状态） */}
+        <div className="fb-filters">
+          {/* 1. 类型（多选） */}
+          <div className="fb-dropdown-wrap">
             <button
-              key={option.key}
-              type="button"
-              className={`filter-preset${state.preset === option.key ? " is-active" : ""}`}
-              onClick={() => {
-                controller.choosePreset(option.key);
-                close();
+              ref={(node) => {
+                buttons.current.kinds = node;
               }}
+              type="button"
+              className={`fb-trigger${counts.kinds > 0 ? " is-active" : ""}`}
+              aria-expanded={open === "kinds"}
+              aria-haspopup="dialog"
+              onClick={() => toggle("kinds")}
             >
-              {option.label}
+              <CategoryIcon category="kinds" />
+              <span className="fb-trigger-label">类型</span>
+              {counts.kinds > 0 && <span className="fb-trigger-badge">{counts.kinds}</span>}
+              <ChevronDownIcon open={open === "kinds"} />
             </button>
-          ))}
-        </div>
-        <div className="filter-custom">
-          <span className="filter-sub">自定义</span>
-          <div className="filter-date-row">
-            <input
-              type="date"
-              aria-label="开始日期"
-              value={state.customFrom}
-              onChange={(event) =>
-                controller.setCustomDates(event.target.value, state.customTo)
-              }
-            />
-            <span className="filter-dash">—</span>
-            <input
-              type="date"
-              aria-label="结束日期"
-              value={state.customTo}
-              onChange={(event) =>
-                controller.setCustomDates(state.customFrom, event.target.value)
-              }
-            />
+
+            {open === "kinds" && (
+              <div className="fb-dropdown fb-panel-type" role="dialog" aria-label="类型筛选">
+                <div className="fb-panel-head">
+                  <span className="fb-panel-title">素材类型（可多选）</span>
+                  <button
+                    type="button"
+                    className="fb-panel-clear"
+                    onClick={() => controller.clearKinds()}
+                  >
+                    清空
+                  </button>
+                </div>
+                <div className="fb-option-list">
+                  {KIND_OPTIONS.map((kind) => (
+                    <CheckRow
+                      key={kind}
+                      checked={state.kinds.includes(kind)}
+                      label={kindLabel(kind)}
+                      onChange={() => controller.toggleKind(kind)}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 2. 时间（快捷预设 + 起止日期时间 + 日历面板） */}
+          <div className="fb-dropdown-wrap">
+            <button
+              ref={(node) => {
+                buttons.current.time = node;
+              }}
+              type="button"
+              className={`fb-trigger${counts.time > 0 ? " is-active" : ""}`}
+              aria-expanded={open === "time"}
+              aria-haspopup="dialog"
+              onClick={() => toggle("time")}
+            >
+              <CategoryIcon category="time" />
+              <span className="fb-trigger-label">{timeLabel ?? "时间"}</span>
+              <ChevronDownIcon open={open === "time"} />
+            </button>
+
+            {open === "time" && (
+              <TimeFilterPanel
+                preset={state.preset}
+                timeRange={state.timeRange}
+                onCancel={close}
+                onConfirm={(nextPreset, nextRange) => {
+                  controller.applyTimeSelection(nextPreset, nextRange);
+                  close();
+                }}
+              />
+            )}
+          </div>
+
+          {/* 3. 标签（多选 + 实时搜索） */}
+          <div className="fb-dropdown-wrap">
+            <button
+              ref={(node) => {
+                buttons.current.tags = node;
+              }}
+              type="button"
+              className={`fb-trigger${counts.tags > 0 ? " is-active" : ""}`}
+              aria-expanded={open === "tags"}
+              aria-haspopup="dialog"
+              onClick={() => toggle("tags")}
+            >
+              <CategoryIcon category="tags" />
+              <span className="fb-trigger-label">标签</span>
+              {counts.tags > 0 && <span className="fb-trigger-badge">{counts.tags}</span>}
+              <ChevronDownIcon open={open === "tags"} />
+            </button>
+
+            {open === "tags" && (
+              <div className="fb-dropdown fb-panel-tag" role="dialog" aria-label="标签筛选">
+                <div className="fb-tag-search-box">
+                  <div className="fb-tag-search-inner">
+                    <SearchIcon />
+                    <input
+                      ref={tagSearchRef}
+                      type="text"
+                      className="fb-tag-search-input"
+                      placeholder="搜索标签..."
+                      aria-label="搜索标签"
+                      autoComplete="off"
+                      value={tagKeyword}
+                      onChange={(event) => setTagKeyword(event.target.value)}
+                    />
+                    {tagKeyword.length > 0 && (
+                      <button
+                        type="button"
+                        className="fb-tag-search-clear"
+                        aria-label="清空搜索"
+                        onClick={() => {
+                          setTagKeyword("");
+                          tagSearchRef.current?.focus();
+                        }}
+                      >
+                        <CloseXIcon size={12} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="fb-option-list fb-tag-list">
+                  {tagOptions.length === 0 ? (
+                    <div className="fb-panel-empty">还没有标签</div>
+                  ) : filteredTags.length === 0 ? (
+                    <div className="fb-panel-empty">未找到匹配「{trimmedKeyword}」的标签</div>
+                  ) : (
+                    filteredTags.map((tag) => (
+                      <CheckRow
+                        key={tag}
+                        checked={state.tags.includes(tag)}
+                        label={tag}
+                        onChange={() => controller.toggleTag(tag)}
+                      />
+                    ))
+                  )}
+                </div>
+
+                <div className="fb-tag-foot">
+                  <span className="fb-tag-selected-info">已选 {counts.tags} 项</span>
+                  <button
+                    type="button"
+                    className="fb-tag-clear-btn"
+                    onClick={() => controller.clearTags()}
+                  >
+                    清空已选
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 4. 状态（多选） */}
+          <div className="fb-dropdown-wrap">
+            <button
+              ref={(node) => {
+                buttons.current.statuses = node;
+              }}
+              type="button"
+              className={`fb-trigger${counts.statuses > 0 ? " is-active" : ""}`}
+              aria-expanded={open === "statuses"}
+              aria-haspopup="dialog"
+              onClick={() => toggle("statuses")}
+            >
+              <CategoryIcon category="statuses" />
+              <span className="fb-trigger-label">状态</span>
+              {counts.statuses > 0 && <span className="fb-trigger-badge">{counts.statuses}</span>}
+              <ChevronDownIcon open={open === "statuses"} />
+            </button>
+
+            {open === "statuses" && (
+              <div className="fb-dropdown fb-panel-status" role="dialog" aria-label="状态筛选">
+                <div className="fb-panel-head">
+                  <span className="fb-panel-title">素材状态（可多选）</span>
+                  <button
+                    type="button"
+                    className="fb-panel-clear"
+                    onClick={() => controller.clearStatuses()}
+                  >
+                    清空
+                  </button>
+                </div>
+                <div className="fb-option-list">
+                  {STATUS_OPTIONS.map((status) => (
+                    <CheckRow
+                      key={status}
+                      checked={state.statuses.includes(status)}
+                      label={statusLabel(status)}
+                      onChange={() => controller.toggleStatus(status)}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </div>
-        <div className="filter-panel-foot">
-          <button
-            type="button"
-            onClick={() => {
-              controller.choosePreset(null);
-              close();
-            }}
-          >
-            不限时间
-          </button>
-        </div>
-      </Pill>
 
-      <Pill
-        label="标签"
-        count={counts.tags}
-        open={open === "tags"}
-        onToggle={() => toggle("tags")}
-        buttonRef={(node) => {
-          buttons.current.tags = node;
-        }}
-      >
-        {tagOptions.length === 0 ? (
-          <p className="filter-empty">还没有标签</p>
-        ) : (
-          <div className="filter-tag-list">
-            {tagOptions.map((tag) => (
-              <CheckRow
-                key={tag}
-                checked={state.tags.includes(tag)}
-                label={`#${tag}`}
-                onChange={() => controller.toggleTag(tag)}
-              />
-            ))}
+        {/* 右侧：排序切换 + 选择按钮 */}
+        {hasRight && (
+          <div className="fb-right">
+            {onSortChange !== undefined && (
+              <div className="fb-dropdown-wrap">
+                <button
+                  ref={(node) => {
+                    buttons.current.sort = node;
+                  }}
+                  type="button"
+                  className="fb-sort-trigger"
+                  aria-expanded={open === "sort"}
+                  aria-haspopup="dialog"
+                  aria-label={`排序：${currentSortLabel}`}
+                  onClick={() => toggle("sort")}
+                >
+                  <SortIcon />
+                  <span className="fb-sort-label">{currentSortLabel}</span>
+                  <ChevronDownIcon open={open === "sort"} />
+                </button>
+
+                {open === "sort" && (
+                  <div
+                    className="fb-dropdown fb-dropdown-right fb-panel-sort"
+                    role="dialog"
+                    aria-label="排列顺序"
+                  >
+                    <div className="fb-panel-head">
+                      <span className="fb-panel-title">排列顺序</span>
+                    </div>
+                    <div className="fb-option-list">
+                      {SORT_OPTIONS.map((option) => {
+                        const active = (sort ?? "latest") === option.id;
+                        return (
+                          <button
+                            key={option.id}
+                            type="button"
+                            className={`fb-sort-option${active ? " is-active" : ""}`}
+                            aria-pressed={active}
+                            onClick={() => {
+                              onSortChange(option.id);
+                              close();
+                            }}
+                          >
+                            <span>{option.label}</span>
+                            {active && <CheckMarkIcon />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {onToggleSelectionMode !== undefined && (
+              <button
+                type="button"
+                className={`fb-select-btn${selectionMode ? " is-active" : ""}`}
+                aria-pressed={selectionMode}
+                onClick={onToggleSelectionMode}
+              >
+                <SelectModeIcon />
+                <span>{selectionMode ? "退出选择" : "选择"}</span>
+              </button>
+            )}
           </div>
         )}
-        <div className="filter-panel-foot">
-          <button
-            type="button"
-            onClick={() => state.tags.forEach((tag) => controller.toggleTag(tag))}
-          >
-            清空
-          </button>
-        </div>
-      </Pill>
+      </div>
 
-      <Pill
-        label="状态"
-        count={counts.statuses}
-        open={open === "statuses"}
-        onToggle={() => toggle("statuses")}
-        buttonRef={(node) => {
-          buttons.current.statuses = node;
-        }}
-      >
-        {STATUS_OPTIONS.map((status) => (
-          <CheckRow
-            key={status}
-            checked={state.statuses.includes(status)}
-            label={statusLabel(status)}
-            onChange={() => controller.toggleStatus(status)}
-          />
-        ))}
-        <div className="filter-panel-foot">
-          <button
-            type="button"
-            onClick={() =>
-              STATUS_OPTIONS.forEach(
-                (status) => state.statuses.includes(status) && controller.toggleStatus(status),
-              )
-            }
-          >
-            清空
-          </button>
-        </div>
-      </Pill>
-    </div>
+      {/* 已选筛选条件展示条（仅当存在筛选条件时自动展开） */}
+      {showActiveBar && (
+        <ActiveFilterChips
+          chips={controller.chips}
+          onRemove={controller.removeChip}
+          onClear={controller.clear}
+        />
+      )}
+    </section>
   );
 }

@@ -1,16 +1,17 @@
 import { useCallback, useMemo, useState } from "react";
 import {
-  customRange,
+  computeTimeBounds,
   EMPTY_FILTERS,
   filterChips,
   filtersKey,
   isFilterActive,
-  presetRange,
   removeFilter,
+  timeFilterLabel,
   toApiFilters,
   toggleValue,
   type FilterState,
   type TimePreset,
+  type TimeRangeDraft,
 } from "../../lib/filters";
 
 /**
@@ -25,18 +26,31 @@ export function useItemFilters() {
   const apiFilters = useMemo(() => toApiFilters(state), [state]);
   const key = useMemo(() => filtersKey(state), [state]);
   const chips = useMemo(() => filterChips(state), [state]);
+  const timeLabel = useMemo(() => timeFilterLabel(state), [state]);
   const active = isFilterActive(state);
 
   const toggleKind = useCallback((kind: string) => {
     setState((current) => ({ ...current, kinds: toggleValue(current.kinds, kind) }));
   }, []);
 
+  const clearKinds = useCallback(() => {
+    setState((current) => (current.kinds.length === 0 ? current : { ...current, kinds: [] }));
+  }, []);
+
   const toggleStatus = useCallback((status: string) => {
     setState((current) => ({ ...current, statuses: toggleValue(current.statuses, status) }));
   }, []);
 
+  const clearStatuses = useCallback(() => {
+    setState((current) => (current.statuses.length === 0 ? current : { ...current, statuses: [] }));
+  }, []);
+
   const toggleTag = useCallback((tag: string) => {
     setState((current) => ({ ...current, tags: toggleValue(current.tags, tag) }));
+  }, []);
+
+  const clearTags = useCallback(() => {
+    setState((current) => (current.tags.length === 0 ? current : { ...current, tags: [] }));
   }, []);
 
   /** 标签重命名时同步替换当前活跃筛选中的旧名称（不打断筛选）。 */
@@ -67,45 +81,38 @@ export function useItemFilters() {
     });
   }, []);
 
-  /** 选预设；`null` 表示清掉时间条件。 */
-  const choosePreset = useCallback((preset: TimePreset | null) => {
-    if (preset === null) {
+  /** 提交时间面板草稿；`preset === null` 表示选择「全部」（不限时间）。 */
+  const applyTimeSelection = useCallback(
+    (preset: TimePreset | null, range: TimeRangeDraft | null) => {
+      if (preset === null || range === null) {
+        setState((current) => ({
+          ...current,
+          preset: null,
+          timeFrom: null,
+          timeTo: null,
+          timeRange: null,
+        }));
+        return;
+      }
+      const bounds = computeTimeBounds(range);
       setState((current) => ({
         ...current,
-        preset: null,
-        timeFrom: null,
-        timeTo: null,
-        customFrom: "",
-        customTo: "",
+        preset,
+        timeFrom: bounds.timeFrom,
+        timeTo: bounds.timeTo,
+        timeRange: { ...range },
       }));
-      return;
-    }
-    if (preset === "custom") {
-      // 只切换面板，不外推区间：用户还没填日期前不应产生一个「今天」条件。
-      setState((current) => ({ ...current, preset: "custom" }));
-      return;
-    }
-    const range = presetRange(preset);
-    setState((current) => ({
-      ...current,
-      preset,
-      timeFrom: range.from,
-      timeTo: range.to,
-      customFrom: "",
-      customTo: "",
-    }));
-  }, []);
+    },
+    [],
+  );
 
-  /** 自定义起止日期（任一端为空 = 该端不限）。 */
-  const setCustomDates = useCallback((from: string, to: string) => {
-    const range = customRange(from, to);
+  const clearTime = useCallback(() => {
     setState((current) => ({
       ...current,
-      preset: "custom",
-      customFrom: from,
-      customTo: to,
-      timeFrom: range.timeFrom,
-      timeTo: range.timeTo,
+      preset: null,
+      timeFrom: null,
+      timeTo: null,
+      timeRange: null,
     }));
   }, []);
 
@@ -127,15 +134,19 @@ export function useItemFilters() {
     apiFilters,
     key,
     chips,
+    timeLabel,
     active,
     counts,
     toggleKind,
+    clearKinds,
     toggleStatus,
+    clearStatuses,
     toggleTag,
+    clearTags,
     replaceTag,
     pruneTags,
-    choosePreset,
-    setCustomDates,
+    applyTimeSelection,
+    clearTime,
     removeChip,
     clear,
   };

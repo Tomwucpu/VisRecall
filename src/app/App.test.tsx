@@ -227,7 +227,7 @@ test("shows the library total from usage instead of the loaded page", async () =
   renderApp();
 
   // 列表只加载了 1 条，但计数取后端的库总量。
-  expect(await screen.findByText("找到 42 项")).toBeInTheDocument();
+  expect(await screen.findByText(" 42 项")).toBeInTheDocument();
 });
 
 test("keeps the add entry beside search in the normal library", async () => {
@@ -309,7 +309,7 @@ test("selection mode turns cards into checkboxes and batch delete asks for confi
 
   const toggle = await screen.findByRole("button", { name: "选择" });
   fireEvent.click(toggle);
-  expect(toggle).toHaveTextContent("完成");
+  expect(toggle).toHaveTextContent("退出选择");
 
   const card = await screen.findByRole("checkbox");
   fireEvent.click(card);
@@ -451,7 +451,7 @@ test("syncs active tag filter when a tag is renamed or pruned from the tag cloud
   // 点击侧栏标签激活筛选。
   const pill = (await screen.findByText("work")).closest(".tag-pill") as HTMLElement;
   fireEvent.click(pill);
-  expect(await screen.findByRole("button", { name: "移除筛选 #work" })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "移除 标签：work" })).toBeInTheDocument();
 
   // 重命名标签后，活跃筛选同步更新为新标签名。
   commands.tagsList.mockResolvedValue([
@@ -464,13 +464,62 @@ test("syncs active tag filter when a tag is renamed or pruned from the tag cloud
   fireEvent.keyDown(input, { key: "Enter" });
 
   await waitFor(() => {
-    expect(screen.getByRole("button", { name: "移除筛选 #job" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "移除 标签：job" })).toBeInTheDocument();
   });
 
   // 标签因最后一条素材删除自动归 0 消失后，失效筛选 chip 自动移除。
   commands.tagsList.mockResolvedValue([]);
   await client.invalidateQueries({ queryKey: ["tags"] });
   await waitFor(() => {
-    expect(screen.queryByRole("button", { name: "移除筛选 #job" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "移除 标签：job" })).not.toBeInTheDocument();
   });
+});
+
+test("changing sort order in the filter bar reorders the visible cards", async () => {
+  commands.listItems.mockResolvedValueOnce([
+    {
+      id: "item-new",
+      kind: "image",
+      status: "ready",
+      capturedAt: 1_700_000_200_000,
+      sourceApp: "chrome.exe",
+      sourceTitle: "较新素材",
+      sourceUrl: null,
+      width: 800,
+      height: 500,
+      charCount: null,
+      note: "",
+      thumbUrl: null,
+    },
+    {
+      id: "item-old",
+      kind: "image",
+      status: "ready",
+      capturedAt: 1_700_000_100_000,
+      sourceApp: "chrome.exe",
+      sourceTitle: "较早素材",
+      sourceUrl: null,
+      width: 800,
+      height: 500,
+      charCount: null,
+      note: "",
+      thumbUrl: null,
+    },
+  ]);
+
+  renderApp();
+  await screen.findByRole("button", { name: /较新素材/ });
+
+  const cardsBefore = Array.from(document.querySelectorAll(".card")).map((el) =>
+    el.getAttribute("data-item-id"),
+  );
+  expect(cardsBefore).toEqual(["item-new", "item-old"]);
+
+  fireEvent.click(screen.getByRole("button", { name: "排序：最新添加" }));
+  fireEvent.click(screen.getByRole("button", { name: "最早添加" }));
+
+  const cardsAfter = Array.from(document.querySelectorAll(".card")).map((el) =>
+    el.getAttribute("data-item-id"),
+  );
+  expect(cardsAfter).toEqual(["item-old", "item-new"]);
 });

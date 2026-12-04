@@ -26,8 +26,9 @@ import { usePipelineState } from "../features/shell/usePipelineState";
 import { SearchBar } from "../features/search/SearchBar";
 import { QueryChips } from "../features/search/QueryChips";
 import { FilterBar } from "../features/search/FilterBar";
-import { ActiveFilterChips } from "../features/search/ActiveFilterChips";
 import { useItemFilters } from "../features/search/useItemFilters";
+import type { SortOption } from "../lib/filters";
+import { displayTitle } from "../lib/itemText";
 import { stripChip } from "../lib/searchTypes";
 import { ResultGrid } from "../features/search/ResultGrid";
 import { hitToCardData } from "../features/search/hitToCard";
@@ -74,6 +75,7 @@ export default function App() {
   const [migration, setMigration] = useState<MigrationProgress | null>(null);
   // 阶段 03：搜索模式。空查询 = 普通列表，非空 = 检索结果（两套数据源不混用）。
   const [query, setQuery] = useState("");
+  const [sort, setSort] = useState<SortOption>("latest");
   const [renameTarget, setRenameTarget] = useState<ItemCardData | null>(null);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -93,8 +95,43 @@ export default function App() {
   const list = useMemo(() => flattenItemPages(listQuery.data?.pages), [listQuery.data]);
 
   // 检索结果也要能打开详情与多选：统一成卡片数据，避免两套查找逻辑。
-  const searchCards = useMemo(() => search.hits.map(hitToCardData), [search.hits]);
-  const visibleCards = searching ? searchCards : list;
+  const sortedSearchHits = useMemo(() => {
+    if (sort === "latest") {
+      return search.hits;
+    }
+    const next = [...search.hits];
+    if (sort === "oldest") {
+      next.sort((a, b) => a.item.capturedAt - b.item.capturedAt);
+    } else {
+      next.sort((a, b) =>
+        displayTitle({
+          title: a.item.title ?? null,
+          sourceTitle: a.item.sourceTitle ?? null,
+        }).localeCompare(
+          displayTitle({
+            title: b.item.title ?? null,
+            sourceTitle: b.item.sourceTitle ?? null,
+          }),
+          "zh-CN",
+        ),
+      );
+    }
+    return next;
+  }, [search.hits, sort]);
+  const searchCards = useMemo(() => sortedSearchHits.map(hitToCardData), [sortedSearchHits]);
+  const sortedList = useMemo(() => {
+    if (sort === "latest") {
+      return list;
+    }
+    const next = [...list];
+    if (sort === "oldest") {
+      next.sort((a, b) => a.capturedAt - b.capturedAt);
+    } else {
+      next.sort((a, b) => displayTitle(a).localeCompare(displayTitle(b), "zh-CN"));
+    }
+    return next;
+  }, [list, sort]);
+  const visibleCards = searching ? searchCards : sortedList;
 
   // 切换筛选/首次进入筛选时，新查询会短暂 pending：先把上一份可见结果留在网格里，
   // 避免整块加载占位把已有卡片卸载（与 React Query 的 keepPreviousData 同效）。
@@ -339,7 +376,7 @@ export default function App() {
       ? "读取中…"
       : filters.active && !searching
         ? `已加载 ${shownCount} 项`
-        : `找到 ${shownCount} 项`;
+        : ` ${shownCount} 项`;
   const selected = visibleCards.find((item) => item.id === selectedId) ?? null;
 
   // 列表可能因检索防抖/筛选切换瞬时为空：保留最近一次选中的卡片，
@@ -498,28 +535,22 @@ export default function App() {
               </button>
             </div>
 
-            <FilterBar controller={filters} tagOptions={tagOptions} />
-
-            <div className="result-bar">
-              <div className="result-title">
-                <h1>{searching ? "检索结果" : filters.active ? "筛选结果" : "全部素材"}</h1>
-                <span className="n">
-                  {searching
-                    ? search.status === "ready"
-                      ? `命中 ${search.response?.total ?? 0} 项`
-                      : "检索中…"
-                    : countText}
-                </span>
-              </div>
-              <button
-                type="button"
-                className={`mini-btn selection-toggle${selectionMode ? " is-active" : ""}`}
-                aria-pressed={selectionMode}
-                onClick={toggleSelectionMode}
-              >
-                {selectionMode ? "完成" : "选择"}
-              </button>
-            </div>
+            <FilterBar
+              controller={filters}
+              tagOptions={tagOptions}
+              title={searching ? "检索结果" : filters.active ? "筛选结果" : "全部素材"}
+              countLabel={
+                searching
+                  ? search.status === "ready"
+                    ? `命中 ${search.response?.total ?? 0} 项`
+                    : "检索中…"
+                  : countText
+              }
+              sort={sort}
+              onSortChange={setSort}
+              selectionMode={selectionMode}
+              onToggleSelectionMode={toggleSelectionMode}
+            />
 
             {selectionMode && selection.count > 0 && (
               <SelectionBar
@@ -531,12 +562,6 @@ export default function App() {
                 onDelete={() => setConfirmDeleteOpen(true)}
               />
             )}
-
-            <ActiveFilterChips
-              chips={filters.chips}
-              onRemove={filters.removeChip}
-              onClear={filters.clear}
-            />
 
             {searching && search.response !== null && (
               <QueryChips
@@ -558,7 +583,7 @@ export default function App() {
 
             {searching ? (
               <ResultGrid
-                hits={search.hits}
+                hits={sortedSearchHits}
                 status={search.status}
                 errorMessage={search.error}
                 semanticReady={pipeline.semanticReady}
