@@ -21,7 +21,10 @@ use crate::events::{
     AppEvent, EventSink, ImportTaskEvent, ImportTaskFinishedEvent, ItemEvent, ItemUpdatedEvent,
     ItemsDeletedEvent, MAX_DELETED_EVENT_IDS, MAX_FINISHED_FAILURES,
 };
-use crate::import_flow::{decode_imported_text, MAX_IMAGE_BYTES, MAX_TEXT_BYTES};
+use crate::import_flow::{
+    decode_imported_text, is_reparse_or_cloud, path_identity_components, MAX_IMAGE_BYTES,
+    MAX_TEXT_BYTES,
+};
 
 pub const MAX_DIRECTORY_FILES: usize = 50_000;
 pub const MAX_DIRECTORY_DEPTH: usize = 32;
@@ -48,6 +51,35 @@ impl Default for DirectoryScanOptions {
             include_subdirectories: true,
             include_images: true,
             include_text: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StoredScanOptions {
+    #[serde(default)]
+    root_path: Option<String>,
+    include_subdirectories: bool,
+    include_images: bool,
+    include_text: bool,
+}
+
+impl StoredScanOptions {
+    fn from_scan(root_path: String, options: &DirectoryScanOptions) -> Self {
+        Self {
+            root_path: Some(root_path),
+            include_subdirectories: options.include_subdirectories,
+            include_images: options.include_images,
+            include_text: options.include_text,
+        }
+    }
+
+    fn to_scan_options(&self) -> DirectoryScanOptions {
+        DirectoryScanOptions {
+            include_subdirectories: self.include_subdirectories,
+            include_images: self.include_images,
+            include_text: self.include_text,
         }
     }
 }
@@ -141,7 +173,7 @@ impl DirectoryImportService {
         Self { library, sink }
     }
 
-    /// 只创建来源和任务，让 IPC 可以立即返回任务 ID。
+    /// 只校验目录并创建临时扫描任务（不写入 `import_sources`），让 IPC 立即返回任务 ID。
     pub fn prepare_scan(
         &self,
         root: &Path,
@@ -151,18 +183,20 @@ impl DirectoryImportService {
             return Err(AppError::InvalidInput("至少选择图片或文本中的一种".into()));
         }
         let root = validate_new_root(&self.library, root, None)?;
-        let source = self.library.create_import_source(NewImportSource {
-            root_path: root.display().to_string(),
-            include_subdirectories: options.include_subdirectories,
-            include_images: options.include_images,
-            include_text: options.include_text,
-        })?;
-        // 重新扫描同一目录时，上一次没确认的扫描结果立即作废，不再留在库里。
-        self.library.delete_directory_scan_tasks(&source.id)?;
+        let root_display =
+            visrecall_library::import_sources::normalize_root_path(&root.display().to_string());
+        // 只读查询已有来源，供扫描期识别已导入文件；真正创建/更新来源延迟到确认导入。
+        let existing_source = self.library.find_import_source_by_path(&root_display)?;
+        // 清理之前尚未确认的临时扫描任务，避免库内残留脏行。
+        self.library.delete_unconfirmed_directory_scans()?;
+        if let Some(source) = &existing_source {
+            self.library.delete_directory_scan_tasks(&source.id)?;
+        }
+        let stored = StoredScanOptions::from_scan(root_display, &options);
         let task = self.library.create_import_task(NewImportTask {
-            source_id: Some(source.id.clone()),
+            source_id: existing_source.map(|source| source.id),
             kind: "directory_scan".into(),
-            options_json: serde_json::to_string(&options).unwrap_or_else(|_| "{}".into()),
+            options_json: serde_json::to_string(&stored).unwrap_or_else(|_| "{}".into()),
         })?;
         Ok(task)
     }
@@ -170,11 +204,17 @@ impl DirectoryImportService {
     pub fn run_scan(&self, task_id: &str) -> Result<ImportTask, AppError> {
         let result = (|| {
             let task = self.task(task_id)?;
-            let source = self.source(task.source_id.as_deref().ok_or(AppError::NotFound)?)?;
-            let root = validate_existing_root(&self.library, Path::new(&source.root_path))?;
-            let options: DirectoryScanOptions = serde_json::from_str(&task.options_json)
+            let stored: StoredScanOptions = serde_json::from_str(&task.options_json)
                 .map_err(|err| AppError::InvalidInput(format!("目录扫描选项无效：{err}")))?;
-            self.scan_into(&task, &root, &options)
+            let root_path = match stored.root_path.clone() {
+                Some(path) => path,
+                None => {
+                    self.source(task.source_id.as_deref().ok_or(AppError::NotFound)?)?
+                        .root_path
+                }
+            };
+            let root = validate_existing_root(&self.library, Path::new(&root_path))?;
+            self.scan_into(&task, &root, &stored.to_scan_options())
         })();
         if let Err(err) = &result {
             self.fail_task(task_id, err);
@@ -188,7 +228,7 @@ impl DirectoryImportService {
         self.run_scan(&task.id)
     }
 
-    /// 从已完成的扫描复制可导入项，后台执行由 `run_import_task` 负责。
+    /// 确认导入：校验目录可用并此时落库 `import_sources`，复制可导入项供后台执行。
     pub fn prepare_import(&self, scan_task_id: &str) -> Result<ImportTask, AppError> {
         let scan = self.task(scan_task_id)?;
         if !matches!(scan.kind.as_str(), "directory_scan" | "refresh") {
@@ -197,6 +237,27 @@ impl DirectoryImportService {
         if scan.status != ImportTaskStatus::Scanned {
             return Err(AppError::Busy("目录扫描尚未完成".into()));
         }
+        let stored: StoredScanOptions = serde_json::from_str(&scan.options_json)
+            .map_err(|err| AppError::InvalidInput(format!("目录扫描选项无效：{err}")))?;
+        let root_path = match stored.root_path.clone() {
+            Some(path) => path,
+            None => {
+                self.source(scan.source_id.as_deref().ok_or(AppError::NotFound)?)?
+                    .root_path
+            }
+        };
+        let root = validate_new_root(
+            &self.library,
+            Path::new(&root_path),
+            scan.source_id.as_deref(),
+        )?;
+        let source = self.library.create_import_source(NewImportSource {
+            root_path: root.display().to_string(),
+            include_subdirectories: stored.include_subdirectories,
+            include_images: stored.include_images,
+            include_text: stored.include_text,
+        })?;
+        self.library.mark_import_source_scanned(&source.id)?;
         let entries: Vec<_> = self
             .library
             .ready_import_task_entries(scan_task_id)?
@@ -209,7 +270,7 @@ impl DirectoryImportService {
             })
             .collect();
         let task = self.library.create_import_task(NewImportTask {
-            source_id: scan.source_id.clone(),
+            source_id: Some(source.id),
             kind: if scan.kind == "refresh" {
                 "refresh".into()
             } else {
@@ -224,7 +285,7 @@ impl DirectoryImportService {
         self.library.recount_import_task(&task.id)?;
         // 扫描结果已消费到导入任务：删除扫描任务，避免在库里留下第二份历史。
         self.library.delete_import_task(scan_task_id)?;
-        Ok(task)
+        self.task(&task.id)
     }
 
     pub fn start_import(&self, scan_task_id: &str) -> Result<ImportTask, AppError> {
@@ -398,14 +459,17 @@ impl DirectoryImportService {
             .emit(AppEvent::ImportTaskProgress(ImportTaskEvent {
                 id: task.id.clone(),
             }));
-        let source_id = task.source_id.as_deref().ok_or(AppError::NotFound)?;
-        // 该来源已有的引用资产：扫描时就能认出「导入过且没删」的文件。
-        let existing: HashMap<String, ExternalAsset> = self
-            .library
-            .list_external_assets(source_id)?
-            .into_iter()
-            .map(|asset| (path_identity(&asset.relative_path), asset))
-            .collect();
+        let source_id = task.source_id.as_deref();
+        // 已有来源时读取其引用资产，扫描阶段即可标出「已导入且未删除」；新目录则为空集合。
+        let existing: HashMap<String, ExternalAsset> = match source_id {
+            Some(source_id) => self
+                .library
+                .list_external_assets(source_id)?
+                .into_iter()
+                .map(|asset| (path_identity(&asset.relative_path), asset))
+                .collect(),
+            None => HashMap::new(),
+        };
         let mut candidates = Vec::new();
         let mut stats = ScanStats::default();
         self.walk(
@@ -421,11 +485,13 @@ impl DirectoryImportService {
         let mut entries = Vec::with_capacity(candidates.len());
         let mut final_stats = ScanStats::default();
         for (index, candidate) in candidates.into_iter().enumerate() {
-            if self
-                .library
-                .source_path_excluded(source_id, &candidate.relative_path)?
-            {
-                continue;
+            if let Some(source_id) = source_id {
+                if self
+                    .library
+                    .source_path_excluded(source_id, &candidate.relative_path)?
+                {
+                    continue;
+                }
             }
             final_stats.record(&candidate);
             entries.push(ImportTaskEntry {
@@ -445,7 +511,9 @@ impl DirectoryImportService {
             .replace_import_task_entries(&task.id, &entries, final_stats.original_bytes)?;
         self.library
             .set_import_task_status(&task.id, ImportTaskStatus::Scanned)?;
-        self.library.mark_import_source_scanned(source_id)?;
+        if let Some(source_id) = source_id {
+            self.library.mark_import_source_scanned(source_id)?;
+        }
         self.sink
             .emit(AppEvent::ImportTaskProgress(ImportTaskEvent {
                 id: task.id.clone(),
@@ -470,10 +538,32 @@ impl DirectoryImportService {
                 .set_import_task_status(&task.id, ImportTaskStatus::Cancelled)?;
             return Err(AppError::CaptureCancelled);
         }
-        let mut entries = fs::read_dir(directory)
-            .map_err(|err| AppError::Io(format!("读取目录 {} 失败：{err}", directory.display())))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|err| AppError::Io(format!("枚举目录 {} 失败：{err}", directory.display())))?;
+        let read_dir = match fs::read_dir(directory) {
+            Ok(read_dir) => read_dir,
+            Err(err) if depth == 0 => {
+                return Err(AppError::Io(format!(
+                    "读取目录 {} 失败：{err}",
+                    directory.display()
+                )));
+            }
+            Err(err) => {
+                if let Some(candidate) = skipped_unreadable(root, directory, &err, true) {
+                    self.push_candidate(candidate, task, output, stats)?;
+                }
+                return Ok(());
+            }
+        };
+        let mut entries = Vec::new();
+        for item in read_dir {
+            match item {
+                Ok(entry) => entries.push(entry),
+                Err(err) => {
+                    if let Some(candidate) = skipped_unreadable(root, directory, &err, false) {
+                        self.push_candidate(candidate, task, output, stats)?;
+                    }
+                }
+            }
+        }
         entries.sort_by_key(|entry| entry.file_name());
         for (entry_index, entry) in entries.into_iter().enumerate() {
             // 单层目录也可能包含数万个文件，取消检查不能只放在递归入口。
@@ -483,8 +573,15 @@ impl DirectoryImportService {
                 return Err(AppError::CaptureCancelled);
             }
             let path = entry.path();
-            let metadata = fs::symlink_metadata(&path)
-                .map_err(|err| AppError::Io(format!("读取 {} 失败：{err}", path.display())))?;
+            let metadata = match fs::symlink_metadata(&path) {
+                Ok(metadata) => metadata,
+                Err(err) => {
+                    if let Some(candidate) = skipped_unreadable(root, &path, &err, false) {
+                        self.push_candidate(candidate, task, output, stats)?;
+                    }
+                    continue;
+                }
+            };
             if is_reparse_or_cloud(&metadata) {
                 continue;
             }
@@ -519,14 +616,7 @@ impl DirectoryImportService {
             if !metadata.is_file() {
                 continue;
             }
-            let relative = path
-                .strip_prefix(root)
-                .map_err(|_| AppError::InvalidInput("扫描路径逃逸来源目录".into()))?
-                .components()
-                .map(|part| part.as_os_str().to_string_lossy())
-                .collect::<Vec<_>>()
-                .join("/");
-            validate_relative_path(&relative)?;
+            let relative = relative_path_under(root, &path)?;
             let candidate = candidate_for(
                 &path,
                 options,
@@ -537,26 +627,37 @@ impl DirectoryImportService {
             );
             let existing_asset = existing.get(&path_identity(&candidate.relative_path));
             let candidate = mark_already_imported(candidate, existing_asset, &path);
-            stats.record(&candidate);
-            output.push(candidate);
-            if output.len() > MAX_DIRECTORY_FILES {
-                return Err(AppError::InvalidInput(format!(
-                    "候选文件超过 {MAX_DIRECTORY_FILES} 个，请缩小目录范围"
-                )));
-            }
-            // 批量写库和发事件，避免大目录下逐文件产生数据库与 UI 开销。
-            if output.len().is_multiple_of(100) {
-                self.library.update_import_task_scan_progress(
-                    &task.id,
-                    stats.total_count,
-                    stats.skipped_count,
-                    stats.original_bytes,
-                )?;
-                self.sink
-                    .emit(AppEvent::ImportTaskProgress(ImportTaskEvent {
-                        id: task.id.clone(),
-                    }));
-            }
+            self.push_candidate(candidate, task, output, stats)?;
+        }
+        Ok(())
+    }
+
+    fn push_candidate(
+        &self,
+        candidate: Candidate,
+        task: &ImportTask,
+        output: &mut Vec<Candidate>,
+        stats: &mut ScanStats,
+    ) -> Result<(), AppError> {
+        stats.record(&candidate);
+        output.push(candidate);
+        if output.len() > MAX_DIRECTORY_FILES {
+            return Err(AppError::InvalidInput(format!(
+                "候选文件超过 {MAX_DIRECTORY_FILES} 个，请缩小目录范围"
+            )));
+        }
+        // 批量写库和发事件，避免大目录下逐文件产生数据库与 UI 开销。
+        if output.len().is_multiple_of(100) {
+            self.library.update_import_task_scan_progress(
+                &task.id,
+                stats.total_count,
+                stats.skipped_count,
+                stats.original_bytes,
+            )?;
+            self.sink
+                .emit(AppEvent::ImportTaskProgress(ImportTaskEvent {
+                    id: task.id.clone(),
+                }));
         }
         Ok(())
     }
@@ -756,6 +857,52 @@ fn options_from_source(source: &ImportSource) -> DirectoryScanOptions {
     }
 }
 
+fn relative_path_under(root: &Path, path: &Path) -> Result<String, AppError> {
+    let relative = path
+        .strip_prefix(root)
+        .map_err(|_| AppError::InvalidInput("扫描路径逃逸来源目录".into()))?
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/");
+    validate_relative_path(&relative)?;
+    Ok(relative)
+}
+
+fn skipped_unreadable(
+    root: &Path,
+    path: &Path,
+    err: &std::io::Error,
+    is_directory: bool,
+) -> Option<Candidate> {
+    let relative_path = relative_path_under(root, path).ok()?;
+    let display_name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| relative_path.clone());
+    let permission_denied = err.kind() == std::io::ErrorKind::PermissionDenied;
+    let error_code = if permission_denied {
+        "ACCESS_DENIED"
+    } else {
+        "READ_FAILED"
+    };
+    let error_message = match (permission_denied, is_directory) {
+        (true, true) => "无权限访问该子目录，已跳过".into(),
+        (true, false) => "无权限读取该文件，已跳过".into(),
+        (false, true) => format!("读取子目录失败，已跳过：{err}"),
+        (false, false) => format!("读取文件信息失败，已跳过：{err}"),
+    };
+    Some(Candidate {
+        relative_path,
+        display_name,
+        size: 0,
+        modified_at: 0,
+        status: "skipped".into(),
+        error_code: Some(error_code.into()),
+        error_message: Some(error_message),
+    })
+}
+
 fn candidate_for(
     path: &Path,
     options: &DirectoryScanOptions,
@@ -779,6 +926,11 @@ fn candidate_for(
             "skipped",
             Some("UNSUPPORTED".into()),
             Some("不支持的文件类型，或未勾选对应类型".into()),
+        ),
+        Some(_) if size == 0 => (
+            "skipped",
+            Some("EMPTY_FILE".into()),
+            Some("文件内容为空，已跳过".into()),
         ),
         Some(maximum) if size > maximum => (
             "skipped",
@@ -905,24 +1057,15 @@ fn validate_new_root(
     Ok(canonical)
 }
 
-/// 路径比较用的规范形态：去掉 `\\?\` 前缀、统一分隔符后按组件切分（Windows 下小写）。
-fn identity_components(path: &Path) -> Vec<String> {
-    path_identity(&path.display().to_string())
-        .split('\\')
-        .filter(|part| !part.is_empty())
-        .map(str::to_string)
-        .collect()
-}
-
 /// 两个目录是否是同一个（忽略大小写、末尾分隔符与路径写法差异）。
 fn same_directory(left: &Path, right: &str) -> bool {
-    identity_components(left) == identity_components(Path::new(right))
+    path_identity_components(left) == path_identity_components(Path::new(right))
 }
 
 /// 按路径组件判断父子/相同关系，避免 `C:\a` 与 `C:\ab` 这类字符串前缀误判。
 fn paths_overlap(left: &Path, right: &Path) -> bool {
-    let left = identity_components(left);
-    let right = identity_components(right);
+    let left = path_identity_components(left);
+    let right = path_identity_components(right);
     left.starts_with(right.as_slice()) || right.starts_with(left.as_slice())
 }
 
@@ -940,26 +1083,6 @@ fn is_hidden_or_system(metadata: &fs::Metadata, name: &str) -> bool {
     #[cfg(not(windows))]
     {
         let _ = metadata;
-        false
-    }
-}
-
-fn is_reparse_or_cloud(metadata: &fs::Metadata) -> bool {
-    if metadata.file_type().is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const REPARSE: u32 = 0x400;
-        const OFFLINE: u32 = 0x1000;
-        const RECALL_ON_OPEN: u32 = 0x40000;
-        const RECALL_ON_DATA_ACCESS: u32 = 0x400000;
-        metadata.file_attributes() & (REPARSE | OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS)
-            != 0
-    }
-    #[cfg(not(windows))]
-    {
         false
     }
 }
@@ -988,6 +1111,9 @@ fn read_snapshot(root: &Path, entry: &ImportTaskEntry) -> Result<Snapshot, AppEr
         "txt" | "md" => (ItemKind::Text, MAX_TEXT_BYTES),
         _ => return Err(AppError::InvalidInput("不支持的文件类型".into())),
     };
+    if before.len() == 0 {
+        return Err(AppError::InvalidInput("文件内容为空".into()));
+    }
     if before.len() > maximum {
         return Err(AppError::InvalidInput("文件超过大小限制".into()));
     }
@@ -1013,6 +1139,9 @@ fn read_snapshot(root: &Path, entry: &ImportTaskEntry) -> Result<Snapshot, AppEr
         (Some(dimensions.0), Some(dimensions.1), None)
     } else {
         let text = decode_imported_text(&bytes);
+        if text.trim().is_empty() {
+            return Err(AppError::InvalidInput("文本内容为空白".into()));
+        }
         (
             None,
             None,
@@ -1043,16 +1172,88 @@ mod tests {
     use super::*;
     use crate::events::{NullEventSink, RecordingSink};
 
-    /// 旧任务 `options_json` 里残留的 `aiAllowed` 必须被忽略，不能导致扫描无法恢复。
+    /// 旧任务 `options_json` 里残留的 `aiAllowed`（以及缺少 `rootPath`）必须兼容反序列化。
     #[test]
     fn legacy_directory_options_with_ai_allowed_still_deserialize() {
-        let options: DirectoryScanOptions = serde_json::from_str(
-            r#"{"includeSubdirectories":true,"includeImages":true,"includeText":false,"aiAllowed":false}"#,
-        )
-        .unwrap();
+        let legacy = r#"{"includeSubdirectories":true,"includeImages":true,"includeText":false,"aiAllowed":false}"#;
+        let options: DirectoryScanOptions = serde_json::from_str(legacy).unwrap();
         assert!(options.include_subdirectories);
         assert!(options.include_images);
         assert!(!options.include_text);
+
+        let stored: StoredScanOptions = serde_json::from_str(legacy).unwrap();
+        assert_eq!(stored.root_path, None);
+        assert_eq!(stored.to_scan_options(), options);
+    }
+
+    #[test]
+    fn unconfirmed_scan_does_not_create_import_source() {
+        let library_dir = tempfile::tempdir().unwrap();
+        let source_dir = tempfile::tempdir().unwrap();
+        fs::write(source_dir.path().join("note.txt"), "待确认").unwrap();
+        let library = Arc::new(Library::open(library_dir.path().to_path_buf()).unwrap());
+        let service = DirectoryImportService::new(library.clone(), Arc::new(NullEventSink));
+
+        let scan = service
+            .scan(source_dir.path(), DirectoryScanOptions::default())
+            .unwrap();
+        assert_eq!(scan.source_id, None);
+        assert!(library.list_import_sources().unwrap().is_empty());
+
+        // 丢弃未确认扫描后，库里既无空来源也无残留扫描任务。
+        assert_eq!(library.delete_unconfirmed_directory_scans().unwrap(), 1);
+        assert!(library.list_import_tasks(10).unwrap().is_empty());
+        assert!(library.list_import_sources().unwrap().is_empty());
+    }
+
+    #[test]
+    fn scan_marks_zero_byte_files_as_skipped_and_handles_unreadable_entries() {
+        let library_dir = tempfile::tempdir().unwrap();
+        let source_dir = tempfile::tempdir().unwrap();
+        fs::write(source_dir.path().join("ok.txt"), "正常内容").unwrap();
+        fs::write(source_dir.path().join("empty.txt"), b"").unwrap();
+        fs::write(source_dir.path().join("empty.png"), b"").unwrap();
+        let library = Arc::new(Library::open(library_dir.path().to_path_buf()).unwrap());
+        let service = DirectoryImportService::new(library.clone(), Arc::new(NullEventSink));
+
+        let scan = service
+            .scan(source_dir.path(), DirectoryScanOptions::default())
+            .unwrap();
+        assert_eq!(scan.total_count, 3);
+        assert_eq!(scan.skipped_count, 2);
+        let entries = library
+            .list_import_task_entries(&scan.id, None, 100)
+            .unwrap();
+        for empty_name in ["empty.txt", "empty.png"] {
+            let entry = entries
+                .iter()
+                .find(|entry| entry.relative_path == empty_name)
+                .unwrap();
+            assert_eq!(entry.status, "skipped");
+            assert_eq!(entry.error_code.as_deref(), Some("EMPTY_FILE"));
+        }
+
+        // 验证无权限/读取失败辅助函数能生成跳过条目而不中断扫描。
+        let denied = skipped_unreadable(
+            source_dir.path(),
+            &source_dir.path().join("locked_sub"),
+            &std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied"),
+            true,
+        )
+        .unwrap();
+        assert_eq!(denied.status, "skipped");
+        assert_eq!(denied.error_code.as_deref(), Some("ACCESS_DENIED"));
+        assert_eq!(denied.relative_path, "locked_sub");
+
+        let read_err = skipped_unreadable(
+            source_dir.path(),
+            &source_dir.path().join("vanished.txt"),
+            &std::io::Error::new(std::io::ErrorKind::NotFound, "gone"),
+            false,
+        )
+        .unwrap();
+        assert_eq!(read_err.status, "skipped");
+        assert_eq!(read_err.error_code.as_deref(), Some("READ_FAILED"));
     }
 
     #[test]
@@ -1072,6 +1273,7 @@ mod tests {
         assert_eq!(scan.total_count, 2);
         assert_eq!(scan.skipped_count, 1);
         assert_eq!(scan.original_bytes, "第一版".len() as u64);
+        assert!(library.list_import_sources().unwrap().is_empty());
         let entries = library
             .list_import_task_entries(&scan.id, None, 100)
             .unwrap();
@@ -1121,9 +1323,10 @@ mod tests {
         assert!(service
             .scan(library_dir.path(), DirectoryScanOptions::default())
             .is_err());
-        let first = service
+        let first_scan = service
             .scan(source_dir.path(), DirectoryScanOptions::default())
             .unwrap();
+        let first_import = service.start_import(&first_scan.id).unwrap();
         // 同一目录可以重复导入：复用同一来源，不新建。
         let again = service
             .scan(
@@ -1131,7 +1334,7 @@ mod tests {
                 DirectoryScanOptions::default(),
             )
             .unwrap();
-        assert_eq!(again.source_id, first.source_id);
+        assert_eq!(again.source_id, first_import.source_id);
         // 父子目录仍拒绝，避免同一文件被两个来源各收录一次。
         assert!(service
             .scan(
@@ -1173,7 +1376,7 @@ mod tests {
         assert_eq!(reimport.total_count, 0);
         assert_eq!(
             library
-                .list_external_assets(second.source_id.as_deref().unwrap())
+                .list_external_assets(reimport.source_id.as_deref().unwrap())
                 .unwrap()
                 .len(),
             1
@@ -1191,8 +1394,8 @@ mod tests {
         let scan = service
             .scan(source_dir.path(), DirectoryScanOptions::default())
             .unwrap();
-        service.start_import(&scan.id).unwrap();
-        let source_id = scan.source_id.unwrap();
+        let imported = service.start_import(&scan.id).unwrap();
+        let source_id = imported.source_id.unwrap();
         let before = library.list_external_assets(&source_id).unwrap();
         assert_eq!(before[0].source_status, "available");
 
@@ -1241,7 +1444,7 @@ mod tests {
         assert_eq!(imported.succeeded_count, 1);
         assert_eq!(
             library
-                .list_external_assets(scan.source_id.as_deref().unwrap())
+                .list_external_assets(imported.source_id.as_deref().unwrap())
                 .unwrap()
                 .len(),
             1
@@ -1293,8 +1496,8 @@ mod tests {
         let scan = service
             .scan(source_dir.path(), DirectoryScanOptions::default())
             .unwrap();
-        service.start_import(&scan.id).unwrap();
-        let source_id = scan.source_id.unwrap();
+        let imported = service.start_import(&scan.id).unwrap();
+        let source_id = imported.source_id.unwrap();
         let item_id = library
             .list_external_assets(&source_id)
             .unwrap()
@@ -1341,8 +1544,8 @@ mod tests {
         let first_scan = service
             .scan(source_dir.path(), DirectoryScanOptions::default())
             .unwrap();
-        service.start_import(&first_scan.id).unwrap();
-        let source_id = first_scan.source_id.unwrap();
+        let first_import = service.start_import(&first_scan.id).unwrap();
+        let source_id = first_import.source_id.unwrap();
         let item_id = library
             .list_external_assets(&source_id)
             .unwrap()
@@ -1354,11 +1557,12 @@ mod tests {
         let second_scan = service
             .scan(source_dir.path(), DirectoryScanOptions::default())
             .unwrap();
-        assert_eq!(second_scan.source_id.as_deref(), Some(source_id.as_str()));
-        // 重新添加时原有素材还在，扫描阶段就标成「已存在」。
-        assert_eq!(second_scan.skipped_count, 1);
+        // 确认导入前不提前复活已移除来源。
+        assert!(library.list_import_sources().unwrap().is_empty());
         let second_import = service.start_import(&second_scan.id).unwrap();
-        assert_eq!(second_import.total_count, 0);
+        assert_eq!(second_import.source_id.as_deref(), Some(source_id.as_str()));
+        assert_eq!(second_import.succeeded_count, 0);
+        assert_eq!(second_import.skipped_count, 1);
         let assets = library.list_external_assets(&source_id).unwrap();
         assert_eq!(assets.len(), 1);
         assert_eq!(assets[0].item_id, item_id);
@@ -1379,8 +1583,8 @@ mod tests {
         let first_scan = service
             .scan(source_dir.path(), DirectoryScanOptions::default())
             .unwrap();
-        service.start_import(&first_scan.id).unwrap();
-        let source_id = first_scan.source_id.unwrap();
+        let first_import = service.start_import(&first_scan.id).unwrap();
+        let source_id = first_import.source_id.unwrap();
         let old_asset = library
             .external_asset_at_path(&source_id, "old.txt")
             .unwrap()

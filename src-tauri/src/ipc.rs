@@ -1316,6 +1316,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             set_model_config,
             embedding_rebuild,
             crate::import_ipc::pick_import_files,
+            crate::import_ipc::remove_import_selection_file,
             crate::import_ipc::pick_import_directory,
             crate::import_ipc::discard_import_selection,
             crate::import_ipc::start_file_import,

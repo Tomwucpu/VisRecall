@@ -419,14 +419,28 @@ impl Library {
 
     /// 删除某来源遗留的目录扫描任务（条目级联删除）。
     ///
-    /// 目录扫描任务只在“扫描完待确认”期间保留，供弹窗重新打开后恢复；
-    /// 重新扫描同一目录或完成导入后，旧扫描结果立即作废，不留在库里当历史。
+    /// 目录扫描任务只在“扫描完待确认”期间保留；重新扫描同一目录、刷新或完成导入后，
+    /// 旧扫描结果立即作废，不留在库里当历史。
     pub fn delete_directory_scan_tasks(&self, source_id: &str) -> Result<u64, AppError> {
         let conn = self.conn()?;
         let count = conn
             .execute(
                 "DELETE FROM import_tasks WHERE source_id = ?1 AND kind = 'directory_scan'",
                 [source_id],
+            )
+            .map_err(db_error)?;
+        Ok(count as u64)
+    }
+
+    /// 清理所有未确认的临时目录扫描任务（条目由外键级联删除）。
+    ///
+    /// 切换目录、重新扫描或关闭导入弹窗时调用，确保不留下残留扫描行。
+    pub fn delete_unconfirmed_directory_scans(&self) -> Result<u64, AppError> {
+        let conn = self.conn()?;
+        let count = conn
+            .execute(
+                "DELETE FROM import_tasks WHERE kind = 'directory_scan' AND status = 'scanned'",
+                [],
             )
             .map_err(db_error)?;
         Ok(count as u64)
@@ -483,4 +497,51 @@ fn entry_from_row(row: &Row<'_>) -> rusqlite::Result<ImportTaskEntry> {
         error_message: row.get(8)?,
         item_id: row.get(9)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn delete_unconfirmed_directory_scans_only_removes_scanned_directory_tasks() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::open(dir.path().to_path_buf()).unwrap();
+
+        let scanned = library
+            .create_import_task(NewImportTask {
+                source_id: None,
+                kind: "directory_scan".into(),
+                options_json: "{}".into(),
+            })
+            .unwrap();
+        library
+            .set_import_task_status(&scanned.id, ImportTaskStatus::Scanned)
+            .unwrap();
+
+        let running_scan = library
+            .create_import_task(NewImportTask {
+                source_id: None,
+                kind: "directory_scan".into(),
+                options_json: "{}".into(),
+            })
+            .unwrap();
+        library
+            .set_import_task_status(&running_scan.id, ImportTaskStatus::Running)
+            .unwrap();
+
+        let files_task = library
+            .create_import_task(NewImportTask {
+                source_id: None,
+                kind: "files".into(),
+                options_json: "{}".into(),
+            })
+            .unwrap();
+
+        let removed = library.delete_unconfirmed_directory_scans().unwrap();
+        assert_eq!(removed, 1);
+        assert!(library.get_import_task(&scanned.id).unwrap().is_none());
+        assert!(library.get_import_task(&running_scan.id).unwrap().is_some());
+        assert!(library.get_import_task(&files_task.id).unwrap().is_some());
+    }
 }

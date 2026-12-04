@@ -15,7 +15,7 @@
 //! - 链接标题抓取是阻塞调用（5s 超时、响应体最多 512KB），失败时标题回退 URL。
 
 use std::fs;
-use std::io::Read;
+use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Once, OnceLock};
 use std::time::{Duration, Instant};
@@ -34,8 +34,8 @@ use crate::capture_flow::{encode_rgba_png, image_target, write_bytes_atomic};
 use crate::events::{AppEvent, CaptureFailedEvent, EventSink, ItemEvent};
 use crate::thumbnail;
 
-/// 一次拖放最多导入的文件数（P1-R09）。
-pub const MAX_IMPORT_FILES: usize = 20;
+/// 一次最多导入的文件数。
+pub const MAX_IMPORT_FILES: usize = 50;
 /// 单张图片文件的大小上限。
 pub const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 /// 单份文本文件的大小上限。
@@ -162,7 +162,7 @@ impl ImportFlow {
                 warn!(id = %item.id, error = %err, "failed to queue the thumbnail job");
                 self.emit_failed(
                     thumbnail::THUMBNAIL_FAILED_CODE,
-                    &format!("failed to queue the thumbnail job: {err}"),
+                    &format!("缩略图任务入队失败：{err}"),
                 );
             }
         }
@@ -260,11 +260,11 @@ impl ImportFlow {
         progress: &mut dyn FnMut(u32, u32),
     ) -> Result<Vec<Item>, AppError> {
         if files.is_empty() {
-            return Err(self.fail(ImportFailure::invalid("empty drop: no files")));
+            return Err(self.fail(ImportFailure::invalid("未提供可导入的文件")));
         }
         if files.len() > MAX_IMPORT_FILES {
             return Err(self.fail(ImportFailure::invalid(format!(
-                "drop contains {} files; at most {MAX_IMPORT_FILES} are supported",
+                "一次最多导入 {MAX_IMPORT_FILES} 个文件，当前为 {} 个",
                 files.len()
             ))));
         }
@@ -303,20 +303,39 @@ impl ImportFlow {
         source: &Source,
         note: Option<&str>,
     ) -> Result<Item, ImportFailure> {
-        let metadata = fs::metadata(path)
-            .map_err(|err| ImportFailure::io(format!("read {}: {err}", path.display())))?;
+        let metadata = self.validate_import_file(path)?;
+        if metadata.len() == 0 {
+            return Err(ImportFailure::invalid(format!(
+                "{} 为空文件",
+                file_name(path)
+            )));
+        }
         if metadata.len() > MAX_IMAGE_BYTES {
             return Err(ImportFailure::invalid(format!(
-                "{} is larger than 20MB",
+                "{} 超过 20 MB 上限",
                 file_name(path)
             )));
         }
         let bytes = fs::read(path)
-            .map_err(|err| ImportFailure::io(format!("read {}: {err}", path.display())))?;
-        let format = ImageFormat::from_path(path)
-            .map_err(|err| ImportFailure::invalid(format!("{}: {err}", file_name(path))))?;
-        let decoded = image::load_from_memory_with_format(&bytes, format)
-            .map_err(|err| ImportFailure::invalid(format!("decode {}: {err}", file_name(path))))?;
+            .map_err(|err| ImportFailure::io(format!("无法读取 {}：{err}", file_name(path))))?;
+        let reader = image::ImageReader::new(Cursor::new(&bytes))
+            .with_guessed_format()
+            .map_err(|err| {
+                ImportFailure::invalid(format!("无法识别图片格式 {}：{err}", file_name(path)))
+            })?;
+        let reader = if reader.format().is_some() {
+            reader
+        } else {
+            let fallback = ImageFormat::from_path(path).map_err(|err| {
+                ImportFailure::invalid(format!("无法识别图片格式 {}：{err}", file_name(path)))
+            })?;
+            let mut fallback_reader = image::ImageReader::new(Cursor::new(&bytes));
+            fallback_reader.set_format(fallback);
+            fallback_reader
+        };
+        let decoded = reader.decode().map_err(|err| {
+            ImportFailure::invalid(format!("图片解码失败 {}：{err}", file_name(path)))
+        })?;
 
         let image = limit_image_edge(decoded);
         let (width, height, png) = encode_image(&image)?;
@@ -325,17 +344,28 @@ impl ImportFlow {
     }
 
     fn import_text_file(&self, path: &Path, source: &Source) -> Result<Item, ImportFailure> {
-        let metadata = fs::metadata(path)
-            .map_err(|err| ImportFailure::io(format!("read {}: {err}", path.display())))?;
+        let metadata = self.validate_import_file(path)?;
+        if metadata.len() == 0 {
+            return Err(ImportFailure::invalid(format!(
+                "{} 为空文件",
+                file_name(path)
+            )));
+        }
         if metadata.len() > MAX_TEXT_BYTES {
             return Err(ImportFailure::invalid(format!(
-                "{} is larger than 500KB",
+                "{} 超过 500 KB 上限",
                 file_name(path)
             )));
         }
         let bytes = fs::read(path)
-            .map_err(|err| ImportFailure::io(format!("read {}: {err}", path.display())))?;
+            .map_err(|err| ImportFailure::io(format!("无法读取 {}：{err}", file_name(path))))?;
         let text = decode_text(&bytes);
+        if text.trim().is_empty() {
+            return Err(ImportFailure::invalid(format!(
+                "{} 内容为空白",
+                file_name(path)
+            )));
+        }
 
         let title = markdown_title(&text).unwrap_or_else(|| {
             path.file_stem()
@@ -343,6 +373,30 @@ impl ImportFlow {
                 .unwrap_or_else(|| file_name(path))
         });
         self.persist_text(&text, title, source, None)
+    }
+
+    fn validate_import_file(&self, path: &Path) -> Result<fs::Metadata, ImportFailure> {
+        let metadata = fs::symlink_metadata(path)
+            .map_err(|err| ImportFailure::io(format!("无法读取 {}：{err}", file_name(path))))?;
+        if is_reparse_or_cloud(&metadata) {
+            return Err(ImportFailure::rejected(format!(
+                "不支持符号链接或云端占位文件：{}",
+                file_name(path)
+            )));
+        }
+        if !metadata.is_file() {
+            return Err(ImportFailure::rejected(format!(
+                "不是普通文件：{}",
+                file_name(path)
+            )));
+        }
+        if is_inside_library(path, self.library.root()) {
+            return Err(ImportFailure::rejected(format!(
+                "不能导入素材库内的文件：{}",
+                file_name(path)
+            )));
+        }
+        Ok(metadata)
     }
 
     /// 片段入库：正文写 `texts/<id>.txt`，富文本来源额外保存 HTML（复制时还原图片与格式）。
@@ -354,11 +408,11 @@ impl ImportFlow {
     ) -> Result<Vec<Item>, AppError> {
         let chars = plain.chars().count();
         if chars == 0 {
-            return Err(self.fail(ImportFailure::invalid("empty drop text")));
+            return Err(self.fail(ImportFailure::invalid("拖入的文字内容为空")));
         }
         if chars > MAX_SNIPPET_CHARS {
             return Err(self.fail(ImportFailure::invalid(format!(
-                "drop text exceeds {MAX_SNIPPET_CHARS} characters (got {chars})"
+                "拖入文字超过 {MAX_SNIPPET_CHARS} 字符上限（当前 {chars} 字符）"
             ))));
         }
         let title = snippet_title(plain);
@@ -388,12 +442,12 @@ impl ImportFlow {
             .and_then(|pixels| pixels.checked_mul(4));
         let Some(expected) = expected else {
             return Err(self.fail(ImportFailure::invalid(format!(
-                "dropped image size overflow: {width}x{height}"
+                "拖入图片尺寸溢出：{width}x{height}"
             ))));
         };
         if width == 0 || height == 0 || bgra.len() != expected {
             return Err(self.fail(ImportFailure::invalid(format!(
-                "dropped image buffer mismatch: {} bytes for {width}x{height}",
+                "拖入图片数据异常：{} 字节，预期尺寸 {width}x{height}",
                 bgra.len()
             ))));
         }
@@ -403,7 +457,7 @@ impl ImportFlow {
             rgba.extend_from_slice(&[pixel[2], pixel[1], pixel[0], pixel[3]]);
         }
         let Some(buffer) = RgbaImage::from_raw(width, height, rgba) else {
-            return Err(self.fail(ImportFailure::invalid("dropped image buffer mismatch")));
+            return Err(self.fail(ImportFailure::invalid("拖入图片数据异常")));
         };
         let image = limit_image_edge(DynamicImage::ImageRgba8(buffer));
         let (width, height, png) = match encode_image(&image) {
@@ -698,7 +752,7 @@ impl FileKind {
     fn of(path: &Path) -> Result<FileKind, ImportFailure> {
         if path.is_dir() {
             return Err(ImportFailure::rejected(format!(
-                "folders are not supported: {}",
+                "不支持直接导入文件夹：{}",
                 file_name(path)
             )));
         }
@@ -706,11 +760,51 @@ impl FileKind {
             Some("png" | "jpg" | "jpeg" | "webp" | "gif") => Ok(FileKind::Image),
             Some("txt" | "md") => Ok(FileKind::Text),
             _ => Err(ImportFailure::rejected(format!(
-                "unsupported file type: {} (supported: png/jpg/jpeg/webp/gif, txt/md)",
+                "不支持的文件类型：{}（支持 png/jpg/jpeg/webp/gif、txt/md）",
                 file_name(path)
             ))),
         }
     }
+}
+
+/// 路径比较用的规范组件切片：去掉 `\\?\` 前缀、统一分隔符（Windows 下小写）。
+pub(crate) fn path_identity_components(path: &Path) -> Vec<String> {
+    visrecall_library::import_sources::path_identity(&path.display().to_string())
+        .split('\\')
+        .filter(|part| !part.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// 拦截符号链接、Windows Junction 及 OneDrive 未下载云端占位文件。
+pub fn is_reparse_or_cloud(metadata: &fs::Metadata) -> bool {
+    if metadata.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const REPARSE: u32 = 0x400;
+        const OFFLINE: u32 = 0x1000;
+        const RECALL_ON_OPEN: u32 = 0x40000;
+        const RECALL_ON_DATA_ACCESS: u32 = 0x400000;
+        metadata.file_attributes() & (REPARSE | OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS)
+            != 0
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// 按规范路径组件判断目标是否位于素材库目录内，禁止自导入。
+pub fn is_inside_library(path: &Path, library_root: &Path) -> bool {
+    let resolved_path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let resolved_root =
+        fs::canonicalize(library_root).unwrap_or_else(|_| library_root.to_path_buf());
+    let path_parts = path_identity_components(&resolved_path);
+    let root_parts = path_identity_components(&resolved_root);
+    !root_parts.is_empty() && path_parts.starts_with(&root_parts)
 }
 
 fn extension(path: &Path) -> Option<String> {
@@ -1265,7 +1359,7 @@ mod tests {
             .map(|index| PathBuf::from(format!("a{index}.png")))
             .collect();
         let err = fixture.flow.ingest(DropContent::Files(files)).unwrap_err();
-        assert!(format!("{err}").contains("20"));
+        assert!(format!("{err}").contains("50"));
         assert!(fixture.library.list_items(None, 10).unwrap().is_empty());
         assert_eq!(failure_codes(&fixture.sink), vec!["INVALID_INPUT"]);
     }
@@ -1282,9 +1376,50 @@ mod tests {
             .flow
             .ingest(DropContent::Files(vec![source]))
             .unwrap_err();
-        assert!(format!("{err}").contains("20MB"));
+        assert!(format!("{err}").contains("20 MB"));
         assert!(fixture.library.list_items(None, 10).unwrap().is_empty());
         assert_eq!(failure_codes(&fixture.sink), vec!["INVALID_INPUT"]);
+    }
+
+    #[test]
+    fn disguised_png_with_jpg_extension_is_decoded_and_imported() {
+        let fixture = fixture();
+        let source = fixture._dir.path().join("actually-png.jpg");
+        write_image(&source, 6, 4);
+
+        let item = fixture.flow.import_manual_file(&source).unwrap();
+        assert_eq!(item.kind, ItemKind::Image);
+        assert_eq!((item.width, item.height), (Some(6), Some(4)));
+    }
+
+    #[test]
+    fn zero_byte_and_whitespace_files_are_rejected() {
+        let fixture = fixture();
+        let empty_png = fixture._dir.path().join("empty.png");
+        fs::write(&empty_png, b"").unwrap();
+        let err = fixture.flow.import_manual_file(&empty_png).unwrap_err();
+        assert!(format!("{err}").contains("空文件"));
+
+        let empty_txt = fixture._dir.path().join("empty.txt");
+        fs::write(&empty_txt, b"").unwrap();
+        let err = fixture.flow.import_manual_file(&empty_txt).unwrap_err();
+        assert!(format!("{err}").contains("空文件"));
+
+        let blank_txt = fixture._dir.path().join("blank.txt");
+        fs::write(&blank_txt, "   \r\n\t  ").unwrap();
+        let err = fixture.flow.import_manual_file(&blank_txt).unwrap_err();
+        assert!(format!("{err}").contains("空白"));
+    }
+
+    #[test]
+    fn file_inside_library_root_is_rejected() {
+        let fixture = fixture();
+        let inside = fixture.library.root().join("texts").join("self.txt");
+        fs::create_dir_all(inside.parent().unwrap()).unwrap();
+        fs::write(&inside, "不能自导入").unwrap();
+
+        let err = fixture.flow.import_manual_file(&inside).unwrap_err();
+        assert!(format!("{err}").contains("素材库内"));
     }
 
     #[test]

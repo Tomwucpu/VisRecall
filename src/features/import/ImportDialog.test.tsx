@@ -1,39 +1,63 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { queryKeys } from "../../lib/queryClient";
 import { ImportDialog } from "./ImportDialog";
 
 const task = {
-  id: "task-1", sourceId: null, kind: "files", status: "completed",
-  totalCount: 1, processedCount: 1, succeededCount: 1, skippedCount: 0,
-  failedCount: 0, originalBytes: 12, cancelRequested: false,
-  errorSummary: null, createdAt: 1, updatedAt: 2,
+  id: "task-1",
+  sourceId: null,
+  kind: "files",
+  status: "completed",
+  totalCount: 1,
+  processedCount: 1,
+  succeededCount: 1,
+  skippedCount: 0,
+  failedCount: 0,
+  originalBytes: 12,
+  cancelRequested: false,
+  errorSummary: null,
+  createdAt: 1,
+  updatedAt: 2,
 };
 
 const scannedTask = {
   ...task,
   id: "scan-1",
-  sourceId: "source-1",
+  sourceId: null,
   kind: "directory_scan",
   status: "scanned",
   totalCount: 3,
   processedCount: 0,
   succeededCount: 0,
   skippedCount: 1,
+  originalBytes: 32,
 };
 
+const listeners = new Map<string, (event: { payload: unknown }) => void>();
+
 const commands = vi.hoisted(() => ({
-  pickImportFiles: vi.fn(async () => ({
+  pickImportFiles: vi.fn(async (_appendToken: string | null) => ({
     token: "files-token",
     files: [
       { entryId: "a", fileName: "甲.png", size: 12, supported: true, reason: null },
       { entryId: "b", fileName: "乙.txt", size: 20, supported: true, reason: null },
-      { entryId: "c", fileName: "丙.exe", size: 30, supported: false, reason: "不支持此类型" },
+      { entryId: "c", fileName: "丙.exe", size: 30, supported: false, reason: "仅支持图片、TXT 和 Markdown" },
     ],
+    duplicateCount: 0,
+    truncatedCount: 0,
+  })),
+  removeImportSelectionFile: vi.fn(async (_token: string, entryId: string) => ({
+    token: "files-token",
+    files: [
+      { entryId: "a", fileName: "甲.png", size: 12, supported: true, reason: null },
+      { entryId: "b", fileName: "乙.txt", size: 20, supported: true, reason: null },
+      { entryId: "c", fileName: "丙.exe", size: 30, supported: false, reason: "仅支持图片、TXT 和 Markdown" },
+    ].filter((file) => file.entryId !== entryId),
+    duplicateCount: 0,
+    truncatedCount: 0,
   })),
   startFileImport: vi.fn(async () => task),
-  getImportTask: vi.fn(async (id: string) => id === "scan-1" ? scannedTask : task),
+  getImportTask: vi.fn(async (id: string) => (id === "scan-1" ? scannedTask : task)),
   createTextItem: vi.fn(async () => "text-1"),
   pickImportDirectory: vi.fn(async () => ({ token: "directory-token", path: "D:\\素材" })),
   scanImportDirectory: vi.fn(async () => ({ ...scannedTask, status: "pending", totalCount: 0, skippedCount: 0 })),
@@ -45,16 +69,29 @@ const commands = vi.hoisted(() => ({
     ],
     nextCursor: null,
   })),
-  startDirectoryImport: vi.fn(async () => ({ ...task, id: "directory-1", kind: "directory_import", status: "pending", totalCount: 2, processedCount: 0, succeededCount: 0 })),
+  startDirectoryImport: vi.fn(async () => ({
+    ...task,
+    id: "directory-1",
+    kind: "directory_import",
+    status: "pending",
+    totalCount: 2,
+    processedCount: 0,
+    succeededCount: 0,
+  })),
   cancelImportTask: vi.fn(async (id: string) => ({ ...scannedTask, id, status: "cancelled" })),
   setImportDropTarget: vi.fn(async () => undefined),
   discardImportSelection: vi.fn(async () => undefined),
-  listImportTasks: vi.fn(async (): Promise<Array<typeof scannedTask>> => []),
-  listImportSources: vi.fn(async () => [{ id: "source-1", rootPath: "D:\\素材" }]),
 }));
 
 vi.mock("../../lib/bindings", () => ({ commands }));
-vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {} }));
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(async (name: string, handler: (event: { payload: unknown }) => void) => {
+    listeners.set(name, handler);
+    return () => {
+      listeners.delete(name);
+    };
+  }),
+}));
 
 function renderDialog(
   node: ReactNode = <ImportDialog searching={false} onShowAll={() => {}} onClose={() => {}} />,
@@ -63,138 +100,162 @@ function renderDialog(
   return render(<QueryClientProvider client={client}>{node}</QueryClientProvider>);
 }
 
-afterEach(() => vi.clearAllMocks());
-
-test("shows unified file, directory and text entry points", () => {
-  renderDialog();
-  expect(screen.getByRole("dialog", { name: "添加素材" })).toBeInTheDocument();
-  expect(screen.getByText("拖拽文件到这里")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "选择文件" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "导入目录" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "也可以：新建文字" })).toBeInTheDocument();
+afterEach(() => {
+  vi.clearAllMocks();
+  listeners.clear();
 });
 
-test("removes mistaken files and only submits supported remaining entries", async () => {
+test("renders segmented tabs for files, directory, and text", () => {
   renderDialog();
-  fireEvent.click(screen.getByRole("button", { name: "选择文件" }));
+  expect(screen.getByRole("dialog", { name: "添加素材" })).toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: "文件" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("tab", { name: "目录" })).toHaveAttribute("aria-selected", "false");
+  expect(screen.getByRole("tab", { name: "文字" })).toHaveAttribute("aria-selected", "false");
+  expect(screen.getByText(/拖拽文件到这里/)).toBeInTheDocument();
+});
+
+test("appends files with dedup/truncation notices, removes cleanly, and submits supported entries", async () => {
+  renderDialog();
+  fireEvent.click(screen.getByRole("button", { name: /拖拽文件到这里/ }));
   expect(await screen.findByText("甲.png")).toBeInTheDocument();
-  expect(screen.getByText(/不支持此类型/)).toBeInTheDocument();
+  expect(commands.pickImportFiles).toHaveBeenCalledWith(null);
+  expect(screen.getByText(/仅支持图片、TXT 和 Markdown/)).toBeInTheDocument();
+
+  // 继续添加：携带已有令牌并展示去重与超限温和提示。
+  commands.pickImportFiles.mockResolvedValueOnce({
+    token: "files-token",
+    files: [
+      { entryId: "a", fileName: "甲.png", size: 12, supported: true, reason: null },
+      { entryId: "b", fileName: "乙.txt", size: 20, supported: true, reason: null },
+      { entryId: "c", fileName: "丙.exe", size: 30, supported: false, reason: "仅支持图片、TXT 和 Markdown" },
+    ],
+    duplicateCount: 1,
+    truncatedCount: 3,
+  });
+  fireEvent.click(screen.getByRole("button", { name: "继续添加" }));
+  await waitFor(() => expect(commands.pickImportFiles).toHaveBeenLastCalledWith("files-token"));
+  expect(await screen.findByText(/已自动忽略 1 个重复文件/)).toBeInTheDocument();
+  expect(screen.getByText(/单批最多 50 个文件/)).toBeInTheDocument();
+
+  // 移除文件后直接从清单消失（无灰显占位）。
   fireEvent.click(screen.getByRole("button", { name: "移除 甲.png" }));
+  await waitFor(() => expect(commands.removeImportSelectionFile).toHaveBeenCalledWith("files-token", "a"));
+  await waitFor(() => expect(screen.queryByText("甲.png")).not.toBeInTheDocument());
+
   fireEvent.click(screen.getByRole("button", { name: "开始导入" }));
   await waitFor(() => expect(commands.startFileImport).toHaveBeenCalledWith("files-token", ["b"]));
   expect(await screen.findByText("导入完成")).toBeInTheDocument();
+  // 快速完成的终态任务不会额外发起 getImportTask 回查（避免 404 竞态）。
+  expect(commands.getImportTask).not.toHaveBeenCalled();
 });
 
-test("keeps the text limit and submits trimmed content with Ctrl+Enter", async () => {
+test("dropping a single folder automatically switches to directory tab and scans", async () => {
   renderDialog();
-  fireEvent.click(screen.getByRole("button", { name: "也可以：新建文字" }));
+  await waitFor(() => expect(listeners.has("import_drop_directory")).toBe(true));
+
+  act(() => {
+    listeners.get("import_drop_directory")?.({
+      payload: { token: "dropped-dir-token", path: "E:\\照片" },
+    });
+  });
+
+  expect(await screen.findByText("E:\\照片")).toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: "目录" })).toHaveAttribute("aria-selected", "true");
+  await waitFor(() =>
+    expect(commands.scanImportDirectory).toHaveBeenCalledWith("dropped-dir-token", {
+      includeSubdirectories: true,
+      includeImages: true,
+      includeText: true,
+    }),
+  );
+});
+
+test("directory tab auto-scans, rescans on filter toggle, keeps details collapsed by default, and confirms import", async () => {
+  renderDialog();
+  fireEvent.click(screen.getByRole("tab", { name: "目录" }));
+  fireEvent.click(screen.getByRole("button", { name: /拖拽文件夹到这里/ }));
+
+  expect(await screen.findByText("D:\\素材")).toBeInTheDocument();
+  await waitFor(() => expect(commands.scanImportDirectory).toHaveBeenCalledTimes(1));
+
+  // 扫描完成后展示紧凑统计卡，文件明细默认折叠（不拉取条目）。
+  expect(await screen.findByText("可导入")).toBeInTheDocument();
+  expect(screen.getByText("已跳过")).toBeInTheDocument();
+  expect(screen.getByText("预计大小")).toBeInTheDocument();
+  expect(commands.listImportTaskEntries).not.toHaveBeenCalled();
+
+  // 展开明细后才按需分页加载。
+  fireEvent.click(screen.getByRole("button", { name: /查看文件明细/ }));
+  expect(await screen.findByText("文档/乙.md")).toBeInTheDocument();
+  expect(screen.getByText(/说明\.pdf/)).toBeInTheDocument();
+
+  // 切换筛选项后复用同一令牌自动重扫。
+  fireEvent.click(screen.getByRole("checkbox", { name: "包含子目录" }));
+  await waitFor(() =>
+    expect(commands.scanImportDirectory).toHaveBeenLastCalledWith("directory-token", {
+      includeSubdirectories: false,
+      includeImages: true,
+      includeText: true,
+    }),
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: "确认导入" }));
+  await waitFor(() => expect(commands.startDirectoryImport).toHaveBeenCalledWith("scan-1"));
+});
+
+test("closing with only an unconfirmed directory scan closes immediately and discards temp scan", async () => {
+  const onClose = vi.fn();
+  renderDialog(<ImportDialog searching={false} onShowAll={() => {}} onClose={onClose} />);
+  fireEvent.click(screen.getByRole("tab", { name: "目录" }));
+  fireEvent.click(screen.getByRole("button", { name: /拖拽文件夹到这里/ }));
+  expect(await screen.findByText("可导入")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "关闭添加素材" }));
+  expect(screen.queryByText("放弃未提交的内容？")).not.toBeInTheDocument();
+  expect(commands.discardImportSelection).toHaveBeenCalledTimes(1);
+  expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+test("text tab saves with Ctrl+Enter and closes dialog directly without result view", async () => {
+  const onClose = vi.fn();
+  renderDialog(<ImportDialog searching={false} onShowAll={() => {}} onClose={onClose} />);
+  fireEvent.click(screen.getByRole("tab", { name: "文字" }));
   const body = screen.getByPlaceholderText("输入要保存和检索的文字");
   expect(body).toHaveAttribute("maxlength", "10000");
+
   fireEvent.change(screen.getByPlaceholderText("为这段文字命名"), { target: { value: "标题" } });
   fireEvent.change(body, { target: { value: "  正文内容  " } });
   fireEvent.change(screen.getByPlaceholderText("例如：灵感, 读书笔记"), { target: { value: "笔记，灵感" } });
   fireEvent.keyDown(body, { key: "Enter", ctrlKey: true });
-  await waitFor(() => expect(commands.createTextItem).toHaveBeenCalledWith("标题", "正文内容", ["笔记", "灵感"]));
-  expect(await screen.findByText("文字已保存")).toBeInTheDocument();
+
+  await waitFor(() =>
+    expect(commands.createTextItem).toHaveBeenCalledWith("标题", "正文内容", ["笔记", "灵感"]),
+  );
+  await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
 });
 
 test("asks before closing an unsubmitted text draft", () => {
   const onClose = vi.fn();
   renderDialog(<ImportDialog searching={false} onShowAll={() => {}} onClose={onClose} />);
-  fireEvent.click(screen.getByRole("button", { name: "也可以：新建文字" }));
+  fireEvent.click(screen.getByRole("tab", { name: "文字" }));
   fireEvent.change(screen.getByPlaceholderText("输入要保存和检索的文字"), { target: { value: "草稿" } });
   fireEvent.click(screen.getByRole("button", { name: "关闭添加素材" }));
   expect(screen.getByText("放弃未提交的内容？")).toBeInTheDocument();
   expect(onClose).not.toHaveBeenCalled();
 });
 
-test("重开导入弹窗时，缓存中的终态目录扫描不能继续", () => {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  // 重开时可能还留有上一次轮询结果，终态任务不能显示恢复入口。
-  client.setQueryData(queryKeys.importTasks, [
-    { ...scannedTask, status: "cancelled" },
-    { ...scannedTask, id: "scan-2", status: "failed" },
-  ]);
+test("closing while an import task is running moves it to background without confirmation", async () => {
+  const onClose = vi.fn();
+  const runningTask = { ...task, status: "running", processedCount: 0, succeededCount: 0 };
+  commands.startFileImport.mockResolvedValueOnce(runningTask);
+  commands.getImportTask.mockResolvedValue(runningTask);
 
-  renderDialog(undefined, client);
+  renderDialog(<ImportDialog searching={false} onShowAll={() => {}} onClose={onClose} />);
+  fireEvent.click(screen.getByRole("button", { name: /拖拽文件到这里/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "开始导入" }));
+  expect(await screen.findByRole("progressbar", { name: "导入进度" })).toBeInTheDocument();
 
-  expect(screen.getByRole("dialog", { name: "添加素材" })).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: /继续查看目录扫描/ })).not.toBeInTheDocument();
-  expect(commands.listImportSources).not.toHaveBeenCalled();
-});
-
-test("scans and paginates a directory before confirming reference import", async () => {
-  renderDialog();
-  fireEvent.click(screen.getByRole("button", { name: "导入目录" }));
-  expect(await screen.findByText("D:\\素材")).toBeInTheDocument();
-  expect(screen.getByText(/引用原文件，不复制。/)).toBeInTheDocument();
-  expect(screen.getByText(/TXT \/ Markdown 仅前 10,000 字符参与检索/)).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "扫描目录" }));
-  expect(await screen.findByText("文档/乙.md")).toBeInTheDocument();
-  expect(screen.getByText(/说明\.pdf/)).toBeInTheDocument();
-  expect(screen.getByText(/不支持的文件类型/)).toBeInTheDocument();
-  expect(commands.scanImportDirectory).toHaveBeenCalledWith("directory-token", {
-    includeSubdirectories: true, includeImages: true, includeText: true,
-  });
-  expect(screen.queryByLabelText(/允许此来源/)).not.toBeInTheDocument();
-  expect(screen.getByText(/云端解析由「设置 → 模型」中的开关统一决定/)).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "确认引用导入" }));
-  await waitFor(() => expect(commands.startDirectoryImport).toHaveBeenCalledWith("scan-1"));
-});
-
-test("updates scan counts and applies cancellation without waiting for another poll", async () => {
-  const runningScan = {
-    ...scannedTask,
-    status: "running",
-    totalCount: 64,
-    skippedCount: 2,
-    originalBytes: 620,
-  };
-  commands.getImportTask.mockResolvedValueOnce(runningScan);
-  commands.cancelImportTask.mockResolvedValueOnce({ ...runningScan, status: "cancelled", cancelRequested: true });
-  renderDialog();
-  fireEvent.click(screen.getByRole("button", { name: "导入目录" }));
-  fireEvent.click(await screen.findByRole("button", { name: "扫描目录" }));
-
-  expect(await screen.findByText(/已发现 64 项，可导入 62 项，跳过 2 项/)).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "确认引用导入" })).not.toBeInTheDocument();
-  expect(commands.listImportTaskEntries).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "取消扫描" }));
-
-  expect(await screen.findByRole("button", { name: "重新选择目录" })).toBeInTheDocument();
-  expect(commands.cancelImportTask).toHaveBeenCalledWith("scan-1");
-  expect(screen.queryByRole("button", { name: "确认引用导入" })).not.toBeInTheDocument();
-});
-
-test("重开导入弹窗并继续运行中的扫描时，恢复目录和扫描进度", async () => {
-  const runningScan = { ...scannedTask, status: "running", totalCount: 42, skippedCount: 0 };
-  commands.listImportTasks.mockResolvedValueOnce([runningScan]);
-  commands.getImportTask.mockResolvedValueOnce(runningScan);
-  renderDialog();
-
-  const resume = await screen.findByRole("button", { name: /继续查看目录扫描/ });
-  await waitFor(() => expect(resume).toBeEnabled());
-  fireEvent.click(resume);
-
-  expect(await screen.findByText("D:\\素材")).toBeInTheDocument();
-  expect(await screen.findByText(/已发现 42 项，可导入 42 项/)).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "确认引用导入" })).not.toBeInTheDocument();
-});
-
-test("disables duplicate file submission and immediately shows the accepted task", async () => {
-  let resolveImport: ((value: typeof task) => void) | undefined;
-  const pendingTask = { ...task, status: "pending", processedCount: 0, succeededCount: 0 };
-  commands.startFileImport.mockImplementationOnce(() => new Promise((resolve) => { resolveImport = resolve; }));
-  commands.getImportTask.mockResolvedValueOnce(pendingTask);
-  renderDialog();
-  fireEvent.click(screen.getByRole("button", { name: "选择文件" }));
-  const submit = await screen.findByRole("button", { name: "开始导入" });
-  fireEvent.click(submit);
-  fireEvent.click(submit);
-
-  expect(commands.startFileImport).toHaveBeenCalledTimes(1);
-  expect(submit).toBeDisabled();
-  resolveImport?.(pendingTask);
-  expect(await screen.findByText("等待处理")).toBeInTheDocument();
-  expect(screen.getByRole("progressbar", { name: "导入进度" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "关闭添加素材" }));
+  expect(screen.queryByText("放弃未提交的内容？")).not.toBeInTheDocument();
+  expect(onClose).toHaveBeenCalledTimes(1);
 });

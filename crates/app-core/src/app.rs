@@ -397,8 +397,22 @@ impl AppCore {
         crate::ImportService::new(Arc::new(self.manual_import_flow()?)).import_files(paths)
     }
 
-    pub fn inspect_import_files(paths: &[PathBuf]) -> Vec<crate::ImportFileSummary> {
-        crate::ImportService::inspect(paths)
+    pub fn inspect_import_files(&self, paths: &[PathBuf]) -> Vec<crate::ImportFileSummary> {
+        let root = self.library.as_ref().ok().map(|library| library.root());
+        crate::ImportService::inspect_with_root(paths, root)
+    }
+
+    pub fn inspect_import_entries(
+        &self,
+        entries: &[(String, PathBuf)],
+    ) -> Vec<crate::ImportFileSummary> {
+        let root = self.library.as_ref().ok().map(|library| library.root());
+        crate::ImportService::inspect_entries(entries, root)
+    }
+
+    pub fn discard_unconfirmed_directory_scans(&self) -> Result<u64, AppError> {
+        self.library_required()?
+            .delete_unconfirmed_directory_scans()
     }
 
     pub fn create_text_item(

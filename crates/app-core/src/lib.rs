@@ -35,7 +35,7 @@ pub use events::{
     ImportTaskEvent, ImportTaskFinishedEvent, ItemEvent, ItemUpdatedEvent, NullEventSink,
     PipelineStatusEvent, RecordingSink, SemanticStatusEvent, MAX_FINISHED_FAILURES,
 };
-pub use import_flow::ImportFlow;
+pub use import_flow::{ImportFlow, MAX_IMPORT_FILES};
 pub use import_service::{FileImportReport, ImportFileSummary, ImportService};
 pub use pipeline_host::{
     start_pipeline, ProviderRegistry, RoutedText, RoutedVision, StartedPipeline,

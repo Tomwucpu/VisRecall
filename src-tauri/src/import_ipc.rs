@@ -1,13 +1,16 @@
 //! 主动导入的原生选择、短期令牌、任务查询与来源管理命令。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager};
-use visrecall_app_core::{AppCore, AppError, DirectoryScanOptions, ImportTaskEvent};
+use visrecall_app_core::{
+    AppCore, AppError, DirectoryScanOptions, ImportTaskEvent, MAX_IMPORT_FILES,
+};
+use visrecall_library::import_sources::path_identity;
 use visrecall_library::{
     ImportSource, ImportTask, ImportTaskEntry, ImportTaskStatus, NewImportTask,
 };
@@ -15,11 +18,25 @@ use visrecall_library::{
 use crate::ipc::{run_blocking, ApiError};
 
 const SELECTION_TTL: Duration = Duration::from_secs(10 * 60);
-const MAX_IMPORT_FILES: usize = 20;
+
+#[derive(Clone, Debug)]
+struct FileBatch {
+    entries: Vec<(String, PathBuf)>,
+    next_id: u64,
+}
+
+impl FileBatch {
+    fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            next_id: 0,
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 enum SelectionKind {
-    Files(Vec<PathBuf>),
+    Files(FileBatch),
     Directory(PathBuf),
 }
 
@@ -33,26 +50,250 @@ struct Selection {
 #[derive(Default)]
 pub struct ImportSelectionState {
     selections: Mutex<HashMap<String, Selection>>,
+    /// 每个窗口最近活跃的文件批次令牌，用于原生拖放自动追加到当前批次。
+    active_file_tokens: Mutex<HashMap<String, String>>,
     targets: Mutex<HashMap<String, DropTargetDto>>,
+}
+
+/// 将新选入的路径合并进已有批次：按规范路径去重，超出 [`MAX_IMPORT_FILES`] 时保留前 50 项。
+fn merge_file_paths(
+    existing: &mut Vec<(String, PathBuf)>,
+    next_id: &mut u64,
+    incoming: Vec<PathBuf>,
+) -> (u32, u32) {
+    let mut seen: HashSet<String> = existing
+        .iter()
+        .map(|(_, path)| path_identity(&path.display().to_string()))
+        .collect();
+    let mut duplicate_count = 0_u32;
+    let mut truncated_count = 0_u32;
+
+    for path in incoming {
+        let key = path_identity(&path.display().to_string());
+        if !seen.insert(key) {
+            duplicate_count = duplicate_count.saturating_add(1);
+            continue;
+        }
+        if existing.len() >= MAX_IMPORT_FILES {
+            truncated_count = truncated_count.saturating_add(1);
+            continue;
+        }
+        let id = format!("file-{}", *next_id);
+        *next_id = next_id.saturating_add(1);
+        existing.push((id, path));
+    }
+
+    (duplicate_count, truncated_count)
 }
 
 impl ImportSelectionState {
     fn insert(&self, window: &str, kind: SelectionKind) -> String {
         let token = visrecall_domain::new_item_id();
+        let is_files = matches!(kind, SelectionKind::Files(_));
         let mut selections = self
             .selections
             .lock()
             .unwrap_or_else(|err| err.into_inner());
-        selections.retain(|_, selection| selection.expires_at > Instant::now());
+        let now = Instant::now();
+        selections.retain(|_, selection| selection.expires_at > now);
         selections.insert(
             token.clone(),
             Selection {
                 window: window.into(),
                 kind,
-                expires_at: Instant::now() + SELECTION_TTL,
+                expires_at: now + SELECTION_TTL,
             },
         );
+        drop(selections);
+        if is_files {
+            self.active_file_tokens
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .insert(window.into(), token.clone());
+        }
         token
+    }
+
+    fn upsert_files(
+        &self,
+        window: &str,
+        append_token: Option<&str>,
+        incoming: Vec<PathBuf>,
+    ) -> (String, Vec<(String, PathBuf)>, u32, u32) {
+        let now = Instant::now();
+        let mut selections = self
+            .selections
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        selections.retain(|_, selection| selection.expires_at > now);
+
+        if let Some(token) = append_token {
+            if let Some(selection) = selections.get_mut(token) {
+                if selection.window == window {
+                    if let SelectionKind::Files(batch) = &mut selection.kind {
+                        let (dup, trunc) =
+                            merge_file_paths(&mut batch.entries, &mut batch.next_id, incoming);
+                        selection.expires_at = now + SELECTION_TTL;
+                        let entries = batch.entries.clone();
+                        let token = token.to_string();
+                        drop(selections);
+                        self.active_file_tokens
+                            .lock()
+                            .unwrap_or_else(|err| err.into_inner())
+                            .insert(window.into(), token.clone());
+                        return (token, entries, dup, trunc);
+                    }
+                }
+            }
+        }
+
+        let mut batch = FileBatch::new();
+        let (dup, trunc) = merge_file_paths(&mut batch.entries, &mut batch.next_id, incoming);
+        let entries = batch.entries.clone();
+        let token = visrecall_domain::new_item_id();
+        selections.insert(
+            token.clone(),
+            Selection {
+                window: window.into(),
+                kind: SelectionKind::Files(batch),
+                expires_at: now + SELECTION_TTL,
+            },
+        );
+        drop(selections);
+        self.active_file_tokens
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .insert(window.into(), token.clone());
+        (token, entries, dup, trunc)
+    }
+
+    fn remove_file(
+        &self,
+        window: &str,
+        token: &str,
+        entry_id: &str,
+    ) -> Result<Option<Vec<(String, PathBuf)>>, ApiError> {
+        let now = Instant::now();
+        let mut selections = self
+            .selections
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        let Some(selection) = selections.get_mut(token) else {
+            return Err(ApiError::new(
+                "SELECTION_EXPIRED",
+                "选择已提交或过期，请重新选择",
+            ));
+        };
+        if selection.window != window || selection.expires_at <= now {
+            selections.remove(token);
+            return Err(ApiError::new(
+                "SELECTION_EXPIRED",
+                "选择已提交或过期，请重新选择",
+            ));
+        }
+        let SelectionKind::Files(batch) = &mut selection.kind else {
+            return Err(ApiError::new("INVALID_INPUT", "该选择不是文件批次"));
+        };
+        batch.entries.retain(|(id, _)| id != entry_id);
+        if batch.entries.is_empty() {
+            selections.remove(token);
+            drop(selections);
+            let mut active = self
+                .active_file_tokens
+                .lock()
+                .unwrap_or_else(|err| err.into_inner());
+            if active.get(window).map(String::as_str) == Some(token) {
+                active.remove(window);
+            }
+            return Ok(None);
+        }
+        selection.expires_at = now + SELECTION_TTL;
+        Ok(Some(batch.entries.clone()))
+    }
+
+    fn active_file_token(&self, window: &str) -> Option<String> {
+        let token = self
+            .active_file_tokens
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .get(window)
+            .cloned()?;
+        let selections = self
+            .selections
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        let valid = selections.get(&token).is_some_and(|selection| {
+            selection.window == window
+                && selection.expires_at > Instant::now()
+                && matches!(selection.kind, SelectionKind::Files(_))
+        });
+        valid.then_some(token)
+    }
+
+    fn peek_files(&self, window: &str, token: &str) -> Result<Vec<(String, PathBuf)>, ApiError> {
+        let now = Instant::now();
+        let mut selections = self
+            .selections
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        let Some(selection) = selections.get_mut(token) else {
+            return Err(ApiError::new(
+                "SELECTION_EXPIRED",
+                "选择已提交或过期，请重新选择",
+            ));
+        };
+        if selection.window != window || selection.expires_at <= now {
+            selections.remove(token);
+            return Err(ApiError::new(
+                "SELECTION_EXPIRED",
+                "选择已提交或过期，请重新选择",
+            ));
+        }
+        let SelectionKind::Files(batch) = &selection.kind else {
+            return Err(ApiError::new("INVALID_INPUT", "该选择不是文件批次"));
+        };
+        selection.expires_at = now + SELECTION_TTL;
+        Ok(batch.entries.clone())
+    }
+
+    fn peek_directory(&self, window: &str, token: &str) -> Result<PathBuf, ApiError> {
+        let now = Instant::now();
+        let mut selections = self
+            .selections
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        let Some(selection) = selections.get_mut(token) else {
+            return Err(ApiError::new(
+                "SELECTION_EXPIRED",
+                "选择已提交或过期，请重新选择",
+            ));
+        };
+        if selection.window != window || selection.expires_at <= now {
+            selections.remove(token);
+            return Err(ApiError::new(
+                "SELECTION_EXPIRED",
+                "选择已提交或过期，请重新选择",
+            ));
+        }
+        let SelectionKind::Directory(path) = &selection.kind else {
+            return Err(ApiError::new("INVALID_INPUT", "该选择不是目录"));
+        };
+        selection.expires_at = now + SELECTION_TTL;
+        Ok(path.clone())
+    }
+
+    fn consume(&self, window: &str, token: &str) {
+        self.selections
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .remove(token);
+        let mut active = self
+            .active_file_tokens
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        if active.get(window).map(String::as_str) == Some(token) {
+            active.remove(window);
+        }
     }
 
     fn take(&self, window: &str, token: &str) -> Result<Selection, ApiError> {
@@ -77,6 +318,10 @@ impl ImportSelectionState {
             .lock()
             .unwrap_or_else(|err| err.into_inner())
             .retain(|_, selection| selection.window != window);
+        self.active_file_tokens
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .remove(window);
         self.targets
             .lock()
             .unwrap_or_else(|err| err.into_inner())
@@ -99,6 +344,8 @@ pub struct ImportFileSummaryDto {
 pub struct FileSelectionDto {
     pub token: String,
     pub files: Vec<ImportFileSummaryDto>,
+    pub duplicate_count: u32,
+    pub truncated_count: u32,
 }
 
 #[derive(Clone, Debug, Serialize, specta::Type)]
@@ -231,8 +478,11 @@ impl From<DirectoryScanOptionsDto> for DirectoryScanOptions {
     }
 }
 
-fn summaries(paths: &[PathBuf]) -> Vec<ImportFileSummaryDto> {
-    AppCore::inspect_import_files(paths)
+fn summaries_for_entries(
+    core: &AppCore,
+    entries: &[(String, PathBuf)],
+) -> Vec<ImportFileSummaryDto> {
+    core.inspect_import_entries(entries)
         .into_iter()
         .map(|file| ImportFileSummaryDto {
             entry_id: file.entry_id,
@@ -248,6 +498,7 @@ fn summaries(paths: &[PathBuf]) -> Vec<ImportFileSummaryDto> {
 #[specta::specta]
 pub async fn pick_import_files(
     window: tauri::Window,
+    append_token: Option<String>,
 ) -> Result<Option<FileSelectionDto>, ApiError> {
     use tauri_plugin_dialog::DialogExt;
     let (tx, rx) = std::sync::mpsc::channel();
@@ -275,13 +526,45 @@ pub async fn pick_import_files(
     if paths.is_empty() {
         return Ok(None);
     }
-    if paths.len() > MAX_IMPORT_FILES {
-        return Err(ApiError::new("INVALID_INPUT", "每批最多选择 20 个文件"));
-    }
-    let files = summaries(&paths);
     let state = window.state::<ImportSelectionState>();
-    let token = state.insert(window.label(), SelectionKind::Files(paths));
-    Ok(Some(FileSelectionDto { token, files }))
+    let (token, entries, duplicate_count, truncated_count) =
+        state.upsert_files(window.label(), append_token.as_deref(), paths);
+    let files = run_blocking(window.app_handle().clone(), move |core| {
+        Ok(summaries_for_entries(core, &entries))
+    })
+    .await?;
+    Ok(Some(FileSelectionDto {
+        token,
+        files,
+        duplicate_count,
+        truncated_count,
+    }))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_import_selection_file(
+    window: tauri::Window,
+    token: String,
+    entry_id: String,
+) -> Result<Option<FileSelectionDto>, ApiError> {
+    let remaining =
+        window
+            .state::<ImportSelectionState>()
+            .remove_file(window.label(), &token, &entry_id)?;
+    let Some(entries) = remaining else {
+        return Ok(None);
+    };
+    let files = run_blocking(window.app_handle().clone(), move |core| {
+        Ok(summaries_for_entries(core, &entries))
+    })
+    .await?;
+    Ok(Some(FileSelectionDto {
+        token,
+        files,
+        duplicate_count: 0,
+        truncated_count: 0,
+    }))
 }
 
 #[tauri::command]
@@ -317,10 +600,15 @@ pub async fn pick_import_directory(
 
 #[tauri::command]
 #[specta::specta]
-pub fn discard_import_selection(window: tauri::Window) {
+pub async fn discard_import_selection(window: tauri::Window) {
     window
         .state::<ImportSelectionState>()
         .discard_window(window.label());
+    let _ = run_blocking(window.app_handle().clone(), |core| {
+        let _ = core.discard_unconfirmed_directory_scans();
+        Ok(())
+    })
+    .await;
 }
 
 #[tauri::command]
@@ -330,25 +618,34 @@ pub async fn start_file_import(
     token: String,
     entry_ids: Vec<String>,
 ) -> Result<ImportTaskDto, ApiError> {
-    let selection = window
+    // 校验通过前不消费令牌，便于某文件失效时用户移除后直接重试。
+    let entries = window
         .state::<ImportSelectionState>()
-        .take(window.label(), &token)?;
-    let SelectionKind::Files(paths) = selection.kind else {
-        return Err(ApiError::new("INVALID_INPUT", "该选择不是文件批次"));
-    };
-    let selected: Vec<_> = paths.iter().cloned().zip(summaries(&paths)).collect();
-    let selected: Vec<_> = selected
-        .into_iter()
-        .filter(|(_, summary)| entry_ids.contains(&summary.entry_id) && summary.supported)
-        .collect();
-    if selected.is_empty() || selected.len() > MAX_IMPORT_FILES {
-        return Err(ApiError::new(
-            "INVALID_INPUT",
-            "请选择 1 至 20 个支持的文件",
-        ));
-    }
+        .peek_files(window.label(), &token)?;
     let app = window.app_handle().clone();
     let task = run_blocking(app.clone(), move |core| {
+        let summaries = summaries_for_entries(core, &entries);
+        let requested: HashSet<&str> = entry_ids.iter().map(String::as_str).collect();
+        let mut selected = Vec::new();
+        for ((_, path), summary) in entries.iter().zip(summaries) {
+            if !requested.contains(summary.entry_id.as_str()) {
+                continue;
+            }
+            if !summary.supported {
+                let reason = summary.reason.unwrap_or_else(|| "文件当前无法导入".into());
+                return Err(ApiError::new(
+                    "INVALID_INPUT",
+                    format!("「{}」无法导入：{reason}", summary.file_name),
+                ));
+            }
+            selected.push((path.clone(), summary));
+        }
+        if selected.is_empty() || selected.len() > MAX_IMPORT_FILES {
+            return Err(ApiError::new(
+                "INVALID_INPUT",
+                format!("请选择 1 至 {MAX_IMPORT_FILES} 个支持的文件"),
+            ));
+        }
         let library = core.library_arc().map_err(|err| ApiError::from(&err))?;
         let task = library
             .create_import_task(NewImportTask {
@@ -379,6 +676,9 @@ pub async fn start_file_import(
         get_task(core, &task.id)
     })
     .await?;
+    window
+        .state::<ImportSelectionState>()
+        .consume(window.label(), &token);
     spawn_import_worker(app, task.id.clone(), run_file_task);
     Ok(task)
 }
@@ -545,12 +845,10 @@ pub async fn scan_import_directory(
     token: String,
     options: DirectoryScanOptionsDto,
 ) -> Result<ImportTaskDto, ApiError> {
-    let selection = window
+    // 保留并续期目录令牌，切换筛选选项时可直接重扫而无需重新选文件夹。
+    let path = window
         .state::<ImportSelectionState>()
-        .take(window.label(), &token)?;
-    let SelectionKind::Directory(path) = selection.kind else {
-        return Err(ApiError::new("INVALID_INPUT", "该选择不是目录"));
-    };
+        .peek_directory(window.label(), &token)?;
     let app = window.app_handle().clone();
     let task = run_blocking(app.clone(), move |core| {
         core.directory_imports()
@@ -808,17 +1106,41 @@ pub fn handle_drag_drop(window: &tauri::Window, event: tauri::DragDropEvent) {
         }
         DragDropEvent::Drop { paths, position } => {
             let _ = window.emit("import_drop_hover", DropHoverPayload { over_target: false });
-            if !over_target(window, position.x, position.y) || paths.len() > MAX_IMPORT_FILES {
+            if !over_target(window, position.x, position.y) || paths.is_empty() {
                 return;
             }
-            let files = summaries(&paths);
+            let state = window.state::<ImportSelectionState>();
+            // 拖入单个目录时直达「目录」页扫描，而不是作为不支持文件塞进文件清单。
+            if paths.len() == 1 && paths[0].is_dir() {
+                let path = paths[0].clone();
+                let display = path.display().to_string();
+                let token = state.insert(window.label(), SelectionKind::Directory(path));
+                let _ = window.emit(
+                    "import_drop_directory",
+                    DirectorySelectionDto {
+                        token,
+                        path: display,
+                    },
+                );
+                return;
+            }
+            let append_token = state.active_file_token(window.label());
+            let (token, entries, duplicate_count, truncated_count) =
+                state.upsert_files(window.label(), append_token.as_deref(), paths);
+            let core = window.state::<AppCore>();
+            let files = summaries_for_entries(&core, &entries);
             if files.is_empty() {
                 return;
             }
-            let token = window
-                .state::<ImportSelectionState>()
-                .insert(window.label(), SelectionKind::Files(paths));
-            let _ = window.emit("import_drop_ready", FileSelectionDto { token, files });
+            let _ = window.emit(
+                "import_drop_ready",
+                FileSelectionDto {
+                    token,
+                    files,
+                    duplicate_count,
+                    truncated_count,
+                },
+            );
         }
         DragDropEvent::Leave => {
             let _ = window.emit("import_drop_hover", DropHoverPayload { over_target: false });
@@ -840,4 +1162,86 @@ fn over_target(window: &tauri::Window, x: f64, y: f64) -> bool {
         && logical_y >= target.y
         && logical_x < target.x + target.width
         && logical_y < target.y + target.height
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merge_file_paths_deduplicates_and_truncates_at_max_limit() {
+        let mut entries = Vec::new();
+        let mut next_id = 0;
+
+        let mut incoming: Vec<PathBuf> = (0..55)
+            .map(|index| PathBuf::from(format!(r"D:\import\file-{index}.png")))
+            .collect();
+        // 混合大小写与斜杠写法，Windows 下应识别为重复路径。
+        incoming.push(PathBuf::from("d:/import/FILE-0.png"));
+        incoming.push(PathBuf::from(r"D:\import\file-1.png"));
+
+        let (dup, trunc) = merge_file_paths(&mut entries, &mut next_id, incoming);
+        assert_eq!(entries.len(), MAX_IMPORT_FILES);
+        assert_eq!(dup, 2);
+        assert_eq!(trunc, 5);
+        assert_eq!(entries[0].0, "file-0");
+        assert_eq!(entries[49].0, "file-49");
+    }
+
+    #[test]
+    fn selection_state_supports_append_remove_and_non_consuming_peek() {
+        let state = ImportSelectionState::default();
+        let (token, entries, dup, trunc) = state.upsert_files(
+            "main",
+            None,
+            vec![PathBuf::from(r"D:\a.png"), PathBuf::from(r"D:\b.txt")],
+        );
+        assert_eq!(entries.len(), 2);
+        assert_eq!((dup, trunc), (0, 0));
+
+        // 追加同一文件与新文件：旧 entry_id 不漂移。
+        let (token2, entries2, dup2, trunc2) = state.upsert_files(
+            "main",
+            Some(&token),
+            vec![PathBuf::from(r"D:\a.png"), PathBuf::from(r"D:\c.md")],
+        );
+        assert_eq!(token2, token);
+        assert_eq!(dup2, 1);
+        assert_eq!(trunc2, 0);
+        assert_eq!(entries2.len(), 3);
+        assert_eq!(entries2[0].0, "file-0");
+        assert_eq!(entries2[2].0, "file-2");
+
+        // peek 不消费令牌（校验失败时可移除后重试）。
+        assert_eq!(state.peek_files("main", &token).unwrap().len(), 3);
+        assert_eq!(state.peek_files("main", &token).unwrap().len(), 3);
+
+        // 移除到空时自动释放令牌。
+        let remaining = state
+            .remove_file("main", &token, "file-0")
+            .unwrap()
+            .unwrap();
+        assert_eq!(remaining.len(), 2);
+        state
+            .remove_file("main", &token, "file-1")
+            .unwrap()
+            .unwrap();
+        assert!(state
+            .remove_file("main", &token, "file-2")
+            .unwrap()
+            .is_none());
+        assert!(state.peek_files("main", &token).is_err());
+        assert!(state.active_file_token("main").is_none());
+
+        // 目录令牌 peek 支持多次切换选项重扫。
+        let dir_token = state.insert("main", SelectionKind::Directory(PathBuf::from(r"D:\dir")));
+        assert_eq!(
+            state.peek_directory("main", &dir_token).unwrap(),
+            PathBuf::from(r"D:\dir")
+        );
+        assert_eq!(
+            state.peek_directory("main", &dir_token).unwrap(),
+            PathBuf::from(r"D:\dir")
+        );
+    }
 }

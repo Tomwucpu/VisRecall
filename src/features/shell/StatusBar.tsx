@@ -34,7 +34,12 @@ function ImportStatus({ onOpen }: { onOpen: () => void }) {
   const tasks = useQuery({
     queryKey: queryKeys.importTasks,
     queryFn: () => api.listImportTasks(10),
-    refetchInterval: 2_000,
+    refetchInterval: (query) => {
+      const hasActive = query.state.data?.some(
+        (task) => task.status === "running" || task.status === "pending",
+      );
+      return hasActive ? 1_500 : false;
+    },
   });
   const current = tasks.data?.find((task) => task.status === "running" || task.status === "pending");
   if (current === undefined) return null;

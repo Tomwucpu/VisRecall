@@ -102,8 +102,14 @@ export type MigrationProgress = {
 export const api = {
   getStatus: (): Promise<AppStatus> => commands.getAppStatus(),
 
-  /** 原生选择只返回短期令牌与摘要，路径保留在 Rust 侧。 */
-  pickImportFiles: (): Promise<FileSelectionDto | null> => commands.pickImportFiles(),
+  /** 原生选择只返回短期令牌与摘要，路径保留在 Rust 侧；可传已有令牌追加到同一批次。 */
+  pickImportFiles: (appendToken: string | null = null): Promise<FileSelectionDto | null> =>
+    commands.pickImportFiles(appendToken),
+
+  removeImportSelectionFile: (
+    token: string,
+    entryId: string,
+  ): Promise<FileSelectionDto | null> => commands.removeImportSelectionFile(token, entryId),
 
   pickImportDirectory: (): Promise<DirectorySelectionDto | null> => commands.pickImportDirectory(),
 
@@ -158,6 +164,7 @@ export const api = {
   /** 订阅原生拖放结果；监听器在弹窗卸载时全部释放。 */
   subscribeImportDrop(handlers: {
     onReady: (selection: FileSelectionDto) => void;
+    onDirectory: (selection: DirectorySelectionDto) => void;
     onHover: (overTarget: boolean) => void;
   }): () => void {
     let disposed = false;
@@ -165,6 +172,9 @@ export const api = {
     const subscriptions = [
       listen<FileSelectionDto>("import_drop_ready", (event) => {
         if (!disposed) handlers.onReady(event.payload);
+      }),
+      listen<DirectorySelectionDto>("import_drop_directory", (event) => {
+        if (!disposed) handlers.onDirectory(event.payload);
       }),
       listen<{ overTarget: boolean }>("import_drop_hover", (event) => {
         if (!disposed) handlers.onHover(event.payload.overTarget);

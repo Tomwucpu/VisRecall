@@ -86,7 +86,8 @@ export const commands = {
 	setModelConfig: (patch: ModelConfigPatchDto_Deserialize) => __TAURI_INVOKE<ModelConfigDto_Serialize>("set_model_config", { patch }),
 	/**  触发向量蓝绿重建（当前模型 id/维度；重建期间检索零中断）。 */
 	embeddingRebuild: () => __TAURI_INVOKE<EmbeddingRebuildDto>("embedding_rebuild"),
-	pickImportFiles: () => __TAURI_INVOKE<FileSelectionDto_Serialize | null>("pick_import_files"),
+	pickImportFiles: (appendToken: string | null) => __TAURI_INVOKE<FileSelectionDto_Serialize | null>("pick_import_files", { appendToken }),
+	removeImportSelectionFile: (token: string, entryId: string) => __TAURI_INVOKE<FileSelectionDto_Serialize | null>("remove_import_selection_file", { token, entryId }),
 	pickImportDirectory: () => __TAURI_INVOKE<DirectorySelectionDto | null>("pick_import_directory"),
 	discardImportSelection: () => __TAURI_INVOKE<void>("discard_import_selection"),
 	startFileImport: (token: string, entryIds: string[]) => __TAURI_INVOKE<ImportTaskDto_Serialize>("start_file_import", { token, entryIds }),
@@ -216,11 +217,15 @@ export type FileSelectionDto = FileSelectionDto_Serialize | FileSelectionDto_Des
 export type FileSelectionDto_Deserialize = {
 	token: string,
 	files: ImportFileSummaryDto_Deserialize[],
+	duplicateCount: number,
+	truncatedCount: number,
 };
 
 export type FileSelectionDto_Serialize = {
 	token: string,
 	files: ImportFileSummaryDto_Serialize[],
+	duplicateCount: number,
+	truncatedCount: number,
 };
 
 export type ImportFileSummaryDto = ImportFileSummaryDto_Serialize | ImportFileSummaryDto_Deserialize;
