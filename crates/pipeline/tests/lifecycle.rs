@@ -1,4 +1,4 @@
-//! 索引生命周期：启动自检修复、pending 重试轮、向量蓝绿重建。
+//! 索引生命周期：启动自检修复、孤儿状态收口、向量蓝绿重建。
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

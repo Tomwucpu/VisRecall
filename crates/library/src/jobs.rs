@@ -464,7 +464,7 @@ mod tests {
             JobState::Running
         );
 
-        // 终态任务可以被重置（pending 重试轮）
+        // 终态任务可以被重置（手动或批量重新解析）
         lib.finish_job_failed(&job.id, "3 attempts").unwrap();
         lib.enqueue_stage(&id, "vlm", 0).unwrap();
         let reset = lib.get_job(&job.id).unwrap().unwrap();

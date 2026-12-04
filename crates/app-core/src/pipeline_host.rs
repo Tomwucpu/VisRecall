@@ -3,7 +3,7 @@
 //! 职责：
 //! 1. 构造 [`PipelineDeps`]（OCR 链 / 嵌入 / 云端 VLM / 文本 Provider / tokio handle）；
 //! 2. 启动 2 个 worker、注册四个 handler、注册元数据钩子（bump_revision + 入队 index）；
-//! 3. 启动自检修复 + `pending` 重试轮 + 嵌入预热（事件驱动恢复语义通道）；
+//! 3. 启动自检修复（含孤儿 `parsing` 收口）+ 嵌入预热（事件驱动恢复语义通道）；
 //! 4. Provider 单模型直连：选用哪个模型就用哪个，失败原样上抛并经 [`EventBridge`]
 //!    以 `job_failed` 事件提示用户，**不做主备降级**。
 //!
