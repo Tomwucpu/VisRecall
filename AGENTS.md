@@ -82,8 +82,8 @@ src/
   features/<域>/           按业务域组织（组件 + hook + 同目录 *.test.ts(x)）
     shell/                 自定义无边框标题栏、侧边栏、状态栏、Toast 与管线状态
     library/               素材网格/卡片、多选栏（批量删除/批量重解析）、重命名与分页/选中 hook
-    search/                搜索栏、紧凑四维筛选工具栏（含精确时间/月历/标签搜索/排序）、命中解释与检索 hook
-    detail/                详情面板（四类显式编辑、失败归类、外部引用探活）与纯原图浮层
+    search/                搜索栏（含检索耗时）、紧凑四维筛选工具栏（含精确时间/月历/标签搜索/排序）、结果网格与检索 hook
+    detail/                详情面板（检索命中双路白盒解释、四类显式编辑、失败归类、外部引用探活）与纯原图浮层
     import/                三段式扁平导入弹窗（文件/目录/文字）、拖放与后台任务进度
     settings/              5 分栏设置弹窗（general/capture/sources/storage/models）与四协议模型表单
     common/                通用确认弹窗
@@ -119,7 +119,7 @@ src-tauri → app-core → { shell → capture, pipeline → search → library,
 | `crates/capture` | 显示器与窗口枚举、Per-Monitor V2 DPI、GDI 抓帧与裁剪（Win32） | `lib.rs`、`grab_gdi.rs`、`window.rs`、`display.rs` |
 | `crates/shell` | 全局热键、MonoDrop 悬浮球、D3D11/D2D 覆盖层、剪贴板、OLE 拖放 | `hotkey.rs`、`ball/`、`overlay/`、`clipboard.rs`、`drop_target.rs`、`html_snippet.rs` |
 | `crates/ai` | `ort` 动态加载、PP-OCRv4 + Windows OCR 链、BGE 嵌入、四协议云端模型、凭据、模型清单 | `runtime.rs`、`ocr/`、`embedder.rs`、`vlm/`、`keyring.rs`、`models.rs` |
-| `crates/search` | 非对称分词、查询解析、FTS 构造、三路召回、RRF 融合、命中解释；**不依赖 `ai`** | `parser.rs`、`filters.rs`、`fts_query.rs`、`execute.rs`、`rank.rs`、`tokenizer.rs` |
+| `crates/search` | 非对称分词、查询解析、FTS 构造、双路召回、RRF 融合、双路白盒命中解释；**不依赖 `ai`** | `parser.rs`、`filters.rs`、`fts_query.rs`、`execute.rs`、`rank.rs`、`tokenizer.rs` |
 | `crates/pipeline` | `jobs` 驱动的两阶段索引与向量蓝绿重建；**不依赖 `app-core` 与 `ai`** | `worker.rs`、`handlers/{ocr,index,vlm,rebuild}.rs`、`lifecycle.rs`、`testing.rs` |
 | `crates/app-core` | 核心编排：捕获、导入、检索、详情、WebP 缩略图、存储迁移、事件总线、管线宿主 | `app.rs`、`app/items.rs`、`capture_flow.rs`、`import_flow.rs`、`directory_import.rs`、`search_flow.rs`、`pipeline_host.rs`、`thumbnail.rs`、`events.rs`、`detail.rs` |
 | `crates/eval` | 独立检索评测 CLI（`visrecall-eval`） | `src/main.rs`、`src/lib.rs` |
@@ -160,9 +160,9 @@ SearchBar → useSearch.ts（250ms 防抖 + 请求序号防乱序）
   → api.search() → ipc.rs::search_items → app-core/search_flow.rs
   → crates/search：
       硬条件（时间、app:X、#标签、引号精确词组、FilterBar）→ 候选集 SQL WHERE（不参与打分，不解析「来自X」）
-      软条件（jieba 词边界识别颜色/图表/类型/公式，不从语义词剥离）→ 第三路 facet_rowids
-      三路召回（FTS5 BM25 + BGE int8 余弦[0.5 相对阈值] + facet 软命中）→ RRF(k=60, 权重 [1.0, 1.0, 0.6])
-  → SearchResponse → hitToCard.ts → ResultGrid / ExplainBar
+      属性词（颜色/图表/类型/公式，不从语义词剥离）：混合查询中作普通词进双路；仅孤词降级为硬过滤，0 命中自动放宽
+      双路召回（FTS5 BM25 + BGE int8 余弦[0.5 相对阈值]）→ RRF(k=60, 权重 [1.0, 1.0])
+  → SearchResponse → hitToCard.ts → ResultGrid（纯极简卡片） / DetailPanel::SearchExplainSection（搜索态白盒解释）
 ```
 
 ### 3.4 前端状态刷新
@@ -176,8 +176,8 @@ SearchBar → useSearch.ts（250ms 防抖 + 请求序号防乱序）
 | 想改什么 | 主要落点 |
 | --- | --- |
 | 列表卡片 / 网格 / 多选 / 重命名 | `features/library/{ItemGrid,ItemCard,SelectionBar,RenameItemDialog}.tsx`、`features/library/{useItems,useSelection}.ts`、`lib/{itemDto,itemCache}.ts` |
-| 搜索语法 / 排序 / 筛选 / 命中解释 | `crates/search/{parser,filters,rank,execute,tokenizer}.rs`、`features/search/*`、`lib/filters.ts` |
-| 详情 / 编辑 / 标签 / 删除 / 原图浮层 | `features/detail/{DetailPanel,ImageOverlay}.tsx`、`app-core/src/app/items.rs`、`app-core/src/detail.rs`、`ipc.rs::get_item_ext`、`library/{insights,snippets}.rs` |
+| 搜索语法 / 排序 / 筛选 / 命中解释 | `crates/search/{parser,filters,rank,execute,tokenizer}.rs`、`features/search/*`、`features/detail/SearchExplainSection.tsx`、`lib/filters.ts` |
+| 详情 / 编辑 / 标签 / 删除 / 原图浮层 | `features/detail/{DetailPanel,SearchExplainSection,ImageOverlay}.tsx`、`app-core/src/app/items.rs`、`app-core/src/detail.rs`、`ipc.rs::get_item_ext`、`library/{insights,snippets}.rs` |
 | 导入流程 / 外部引用目录 / 进度 | `features/import/*`、`features/settings/ImportSourcesPane.tsx`、`src-tauri/import_ipc.rs`、`app-core/{import_flow,import_service,directory_import}.rs`、`library/src/assets.rs`、`library/src/imports/{import_sources,import_tasks}.rs` |
 | 设置项（启动 / 捕获 / 引用源 / 存储 / 模型） | `features/settings/*`、`app-core/app.rs`、`library/{config,settings_kv,ai_policy,storage,relocate}.rs` |
 | 捕获 / 热键 / 悬浮球 / 覆盖层 / 剪贴板 | `crates/shell/*`、`crates/capture/*`、`app-core/capture_flow.rs`（纯原生线程，不经过 WebView） |
