@@ -121,6 +121,13 @@ export default function App() {
     return next;
   }, [search.hits, sort]);
   const searchCards = useMemo(() => sortedSearchHits.map(hitToCardData), [sortedSearchHits]);
+  const selectedSearchHit = useMemo(
+    () =>
+      searching && selectedId !== null
+        ? (sortedSearchHits.find((hit) => hit.item.id === selectedId) ?? null)
+        : null,
+    [searching, selectedId, sortedSearchHits],
+  );
   const sortedList = useMemo(() => {
     if (sort === "latest") {
       return list;
@@ -569,6 +576,11 @@ export default function App() {
                 onChange={setQuery}
                 busy={search.busy}
                 semanticReady={pipeline.semanticReady}
+                tookMs={
+                  searching && search.status === "ready"
+                    ? (search.response?.tookMs ?? null)
+                    : null
+                }
               />
               <button type="button" className="btn import-entry-button" aria-label="添加素材" onClick={() => setImportOpen(true)}>
                 <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
@@ -674,6 +686,8 @@ export default function App() {
               onRename={setRenameTarget}
               onDeleted={handleItemDeleted}
               onOpenModelSettings={openModelSettings}
+              searchExplanation={selectedSearchHit?.explanation}
+              semanticReady={pipeline.semanticReady}
             />
           ) : (
             <DetailEmpty />

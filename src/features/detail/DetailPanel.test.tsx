@@ -814,3 +814,34 @@ test("disables reparse and prompts settings shortcut for unparsed item when clou
   fireEvent.click(screen.getByRole("button", { name: "去设置" }));
   expect(onOpenModelSettings).toHaveBeenCalledTimes(1);
 });
+
+test("shows white-box search explanation only when searchExplanation is provided", async () => {
+  const { rerender } = renderPanel(<DetailPanel item={item} onClose={() => {}} />);
+  expect(await screen.findByText("AI 描述")).toBeInTheDocument();
+  expect(screen.queryByText("检索命中")).not.toBeInTheDocument();
+
+  rerender(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <DetailPanel
+        item={item}
+        onClose={() => {}}
+        searchExplanation={{
+          filters: ["#工作"],
+          terms: ["发票"],
+          semantic: true,
+          semanticScore: 0.86,
+          semanticRank: 1,
+          ftsRank: 1,
+          snippet: "报销«发票»明细",
+        }}
+        semanticReady
+      />
+    </QueryClientProvider>,
+  );
+
+  expect(screen.getByText("检索命中")).toBeInTheDocument();
+  expect(screen.getByText("86%")).toBeInTheDocument();
+  expect(screen.getByText("#工作")).toBeInTheDocument();
+});

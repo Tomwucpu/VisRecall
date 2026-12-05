@@ -456,9 +456,9 @@ fn combined_filters_intersect_in_hard_mode() {
 }
 
 #[test]
-fn app_hard_filter_composes_with_a_soft_facet() {
+fn app_hard_filter_ignores_mixed_facet_word() {
     let fixture = fixture();
-    // `app:X` 是硬条件 → 仍在候选集里；「截图」只是软命中，不再收缩候选集
+    // `app:X` 是硬条件 → 仍在候选集里；混合查询里的「截图」不收缩候选集
     let hits = candidates(&fixture, "app:chrome 截图");
     assert_eq!(hits.len(), 2, "chrome 两条都应保留：{hits:?}");
     assert!(!hits.contains(&fixture.ids[1]));
@@ -476,39 +476,6 @@ fn chart_filter_matches_enum_value() {
     let fixture = fixture();
     let hits = candidates(&fixture, "漏斗图");
     assert_eq!(hits, vec![fixture.ids[0].clone()]);
-}
-
-#[test]
-fn facet_rowids_orders_by_hit_count_then_recency() {
-    let fixture = fixture();
-    // 「橙色 截图 发票」：橙色只中第 1 条，截图（image）中第 1、2 条；
-    // 「发票」不是软词，所以不是孤词（孤词会退回硬过滤，不进 facet 通道）
-    let query = parse("橙色 截图 发票");
-    assert!(!query.facets_only());
-    let rowids = visrecall_search::filters::facet_rowids(&fixture.library, &query, 10).unwrap();
-    let ids: Vec<String> = rowids
-        .into_iter()
-        .filter_map(|rowid| {
-            fixture
-                .ids
-                .iter()
-                .find(|id| fixture.library.item_rowid(id).unwrap() == Some(rowid))
-                .cloned()
-        })
-        .collect();
-    // 两条都命中的第 1 条在前，只命中类型的那条在后
-    assert_eq!(ids, vec![fixture.ids[0].clone(), fixture.ids[1].clone()]);
-}
-
-#[test]
-fn facet_rowids_is_empty_without_facets() {
-    let fixture = fixture();
-    let query = parse("营收");
-    assert!(
-        visrecall_search::filters::facet_rowids(&fixture.library, &query, 10)
-            .unwrap()
-            .is_empty()
-    );
 }
 
 #[test]

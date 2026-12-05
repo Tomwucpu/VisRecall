@@ -403,13 +403,29 @@ impl Fixture {
 }
 
 #[test]
-fn pure_literal_query_uses_fts_only_and_explains_terms() {
+fn literal_and_semantic_dual_hit_reports_both_channels() {
     let fixture = Fixture::new();
     let outcome = fixture.run("发票", 10);
 
     assert_eq!(fixture.keys(&outcome), vec!["invoice"]);
     let hit = &outcome.hits[0];
-    assert!(!hit.explanation.semantic, "字面命中不应标成语义命中");
+    // 字面与语义同时命中时，两个通道的明细都必须完整保留
+    assert!(hit.explanation.semantic, "同时命中向量通道时应保留 semantic=true");
+    assert!(
+        hit.explanation.semantic_score.is_some_and(|score| score > 0.5),
+        "应返回真实余弦相似度：{:?}",
+        hit.explanation.semantic_score
+    );
+    assert_eq!(hit.explanation.semantic_rank, Some(1));
+    assert_eq!(hit.explanation.fts_rank, Some(1));
+    assert!(
+        hit.explanation
+            .snippet
+            .as_deref()
+            .is_some_and(|snippet| snippet.contains("发票")),
+        "应透出 FTS 命中上下文片段：{:?}",
+        hit.explanation.snippet
+    );
     assert!(hit
         .explanation
         .terms
@@ -432,29 +448,26 @@ fn pure_semantic_query_hits_without_any_literal_match() {
     let hit = &outcome.hits[0];
     assert!(
         hit.explanation.semantic,
-        "无字面命中且无语义过滤 → semantic=true"
+        "无字面命中且命中向量通道 → semantic=true"
     );
+    assert!(hit.explanation.semantic_score.is_some_and(|score| score > 0.5));
+    assert_eq!(hit.explanation.semantic_rank, Some(1));
+    assert_eq!(hit.explanation.fts_rank, None);
+    assert_eq!(hit.explanation.snippet, None);
+    assert!(hit.explanation.terms.is_empty());
     assert!(outcome.semantic_used);
 }
 
 #[test]
-fn mixed_query_combines_soft_facet_and_literal() {
+fn mixed_query_does_not_add_facet_filter_or_soft_channel() {
     let fixture = Fixture::new();
-    // 橙色（软命中）+ 发票（字面）
+    // 橙色 + 发票：不走软命中，只由字面 + 语义双路匹配「发票」
     let outcome = fixture.run("橙色 发票", 10);
     assert_eq!(fixture.keys(&outcome), vec!["invoice"]);
     let hit = &outcome.hits[0];
     assert!(
-        hit.explanation
-            .facets
-            .iter()
-            .any(|label| label.contains("橙")),
-        "解释里要出现命中的软条件：{:?}",
-        hit.explanation.facets
-    );
-    assert!(
         hit.explanation.filters.is_empty(),
-        "软条件不该写进硬过滤行：{:?}",
+        "混合查询里的属性词不该写进过滤行：{:?}",
         hit.explanation.filters
     );
     assert!(hit
@@ -467,13 +480,17 @@ fn mixed_query_combines_soft_facet_and_literal() {
 #[test]
 fn filters_only_query_returns_candidates_with_zero_score() {
     let fixture = Fixture::new();
-    // 孤词：软条件退回硬过滤，行为与改造前一致
+    // 孤词：属性词作为硬过滤
     let outcome = fixture.run("橙色", 10);
     assert_eq!(fixture.keys(&outcome), vec!["invoice"]);
     assert_eq!(outcome.hits[0].score, 0.0, "纯过滤命中分数为 0");
-    // 软词**不剥离**：`橙色` 仍在语义文本里，因此语义通道照常参与
-    assert!(outcome.semantic_used, "软词仍参与查询嵌入（D3-Q03）");
-    assert!(!outcome.hits[0].explanation.facets.is_empty());
+    // 原词不剥离：语义通道照常参与
+    assert!(outcome.semantic_used, "孤词仍参与查询嵌入（D3-Q03）");
+    assert!(outcome.hits[0]
+        .explanation
+        .filters
+        .iter()
+        .any(|label| label.contains("橙")));
 }
 
 #[test]
@@ -482,9 +499,19 @@ fn semantic_channel_degrades_when_embedder_not_ready() {
     fixture.embed.ready.store(false, Ordering::SeqCst);
     let outcome = fixture.run("报错 发票", 10);
     assert!(!outcome.semantic_used, "模型未就绪必须降级");
-    // 字面可得的那条仍在
+    // 字面可得的那条仍在，且语义字段全部为未命中态
     assert!(fixture.keys(&outcome).contains(&"invoice"));
     assert!(!fixture.keys(&outcome).contains(&"crash"));
+    let invoice_hit = outcome
+        .hits
+        .iter()
+        .find(|hit| hit.item.id == fixture.ids["invoice"])
+        .expect("invoice 应命中字面");
+    assert!(!invoice_hit.explanation.semantic);
+    assert_eq!(invoice_hit.explanation.semantic_score, None);
+    assert_eq!(invoice_hit.explanation.semantic_rank, None);
+    assert_eq!(invoice_hit.explanation.fts_rank, Some(1));
+    assert!(invoice_hit.explanation.snippet.is_some());
 }
 
 #[test]
@@ -604,37 +631,37 @@ fn ui_filters_only_query_returns_candidates_without_embedding() {
     );
 }
 
-// --- 迭代 R2：软命中 / 孤词降级 / 应用名不解析（§6 的 G5–G12） ---
+// --- 属性词孤词过滤 / 无软通道 / 应用名不解析 ---
 
-/// G5：正文写「红色预警」但主色为蓝的素材不能被主色排除。
+/// 正文写「红色预警」但主色为蓝的素材能正常命中，且不召回无关的纯红素材。
 #[test]
-fn soft_color_facet_does_not_exclude_a_blue_item_whose_text_matches() {
+fn mixed_color_query_matches_text_without_polluting_unrelated_color_items() {
     let fixture = Fixture::facet_case();
     let outcome = fixture.run("红色预警", 10);
     let keys = fixture.keys(&outcome);
-    let top3 = &keys[..keys.len().min(3)];
-    assert!(
-        top3.contains(&"warning_blue"),
-        "主色不符但正文命中的素材必须进 Top-3：{keys:?}"
+    assert_eq!(
+        keys.first().copied(),
+        Some("warning_blue"),
+        "主色不符但正文命中的素材必须排在首位：{keys:?}"
     );
-    // 软条件只加分不排除：结果集不该被「红色」筛成只有红图
-    assert!(keys.len() > 1, "候选集不应收缩成纯红素材：{keys:?}");
     let hit = outcome
         .hits
         .iter()
         .find(|hit| hit.item.id == fixture.ids["warning_blue"])
         .expect("warning_blue 应在结果里");
-    assert!(
-        !hit.explanation
-            .facets
-            .iter()
-            .any(|label| label.contains("主色")),
-        "它并不命中主色条件：{:?}",
-        hit.explanation.facets
+    assert!(hit.explanation.filters.is_empty());
+
+    // 在向量正交的测试库里，「橙色 周报」绝不会把仅颜色为橙的 invoice 拉进结果
+    let base = Fixture::new();
+    let base_outcome = base.run("橙色 周报", 10);
+    assert_eq!(
+        base.keys(&base_outcome),
+        vec!["meeting"],
+        "移除软通道后，无关橙色素材不应被「橙色」拉进结果"
     );
 }
 
-/// G6：孤词「红色」仍是硬过滤（列出红色素材）。
+/// 孤词「红色」仍是硬过滤（列出红色素材）。
 #[test]
 fn solo_color_word_falls_back_to_a_hard_filter() {
     let fixture = Fixture::facet_case();
@@ -643,15 +670,15 @@ fn solo_color_word_falls_back_to_a_hard_filter() {
     assert!(
         outcome.hits[0]
             .explanation
-            .facets
+            .filters
             .iter()
             .any(|label| label.contains("主色")),
         "孤词路径也要能解释命中：{:?}",
-        outcome.hits[0].explanation.facets
+        outcome.hits[0].explanation.filters
     );
 }
 
-/// G6 另一面 + D3-Q07：孤词硬过滤 0 命中时清空软条件重跑，并标注「条件已放宽」。
+/// 孤词硬过滤 0 命中时清空属性条件重跑，并标注「条件已放宽」。
 #[test]
 fn solo_facet_with_no_hit_relaxes_and_reruns() {
     let fixture = Fixture::facet_case();
@@ -670,31 +697,46 @@ fn solo_facet_with_no_hit_relaxes_and_reruns() {
         .expect("table_text 应在结果里");
     assert!(
         hit.explanation
-            .facets
+            .filters
             .iter()
             .any(|label| label == "条件已放宽"),
         "放宽重跑必须标注：{:?}",
-        hit.explanation.facets
+        hit.explanation.filters
     );
-    // 放宽后软条件被清空（chips 不再显示「参考」条件）
+    // 放宽后属性条件被清空
     assert!(outcome.parsed.facet_words.is_empty());
     assert!(outcome.parsed.chart.is_none());
 }
 
-/// G7：语义未就绪（`embed: None`）时软命中与孤词降级仍成立。
+/// 语义未就绪（`embed: None`）时，混合查询与孤词降级均正常。
 #[test]
-fn soft_facets_work_without_the_semantic_channel() {
+fn facet_queries_work_without_the_semantic_channel() {
     let fixture = Fixture::facet_case();
     let outcome = fixture.run_without_embed("红色预警");
     assert!(!outcome.semantic_used, "未注入嵌入 → 语义通道跳过");
-    assert!(
-        fixture.keys(&outcome).contains(&"warning_blue"),
-        "字面通道仍应召回：{:?}",
-        fixture.keys(&outcome)
-    );
+    let keys = fixture.keys(&outcome);
+    assert!(keys.contains(&"warning_blue"), "字面通道仍应召回：{keys:?}");
+    assert!(!keys.contains(&"report_red"), "不应召回无关红图：{keys:?}");
 
     let solo = fixture.run_without_embed("红色");
     assert_eq!(fixture.keys(&solo), vec!["report_red"]);
+}
+
+/// 标签筛选配合含属性词的查询时，绝不能召回未打标签的素材。
+#[test]
+fn tag_filter_with_facet_word_never_leaks_untagged_items() {
+    let fixture = Fixture::facet_case();
+    fixture
+        .library
+        .tag_add(&fixture.ids["warning_blue"], "工作")
+        .unwrap();
+
+    let tagged = ItemFilters {
+        tags: vec!["工作".to_string()],
+        ..ItemFilters::default()
+    };
+    let outcome = fixture.run_filtered("红色预警", tagged);
+    assert_eq!(fixture.keys(&outcome), vec!["warning_blue"]);
 }
 
 /// G11：`来自Chrome的报错` 不再按应用过滤，chrome 与 vscode 两条都被召回。

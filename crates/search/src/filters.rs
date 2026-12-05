@@ -4,9 +4,8 @@
 //! **无任何过滤器时 clause 为空**（调用方据此跳过查询，直接视为全集）。
 //!
 //! 只有**硬条件**（时间 / `app:X` / `#tag` / 界面筛选）进 WHERE；颜色、图表、素材类型、
-//! 公式是**软命中**——它们默认不进候选集，改由 [`facet_rowids`] 走单独的召回通道
-//! （主色与图表类型不在 FTS 索引里，只能靠 SQL 排序）。唯一的例外是孤词
-//! （[`ParsedQuery::facets_only`]）：整条查询只剩软词时退回 [`FacetMode::Hard`]。
+//! 公式在混合查询中不进 WHERE（也不单独走软通道，由字面与语义通道检索）。唯一的例外是
+//! 孤词（[`ParsedQuery::facets_only`]）：整条查询只剩属性词时启用 [`FacetMode::Hard`]。
 //!
 //! 参数全部用编号占位符（`?1`…），`SqlFilter::clause` 的占位符个数必须等于
 //! `params.len()`——单测强制断言，避免拼接漂移。
@@ -15,25 +14,24 @@ use rusqlite::types::Value;
 use visrecall_domain::item::ItemStatus;
 use visrecall_domain::search::{ItemFilters, ParsedQuery};
 use visrecall_domain::AppError;
-use visrecall_library::Library;
 
-/// 软条件的处理方式。
+/// 属性词（颜色 / 图表 / 类型 / 公式）的处理方式。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum FacetMode {
-    /// 软命中（默认）：只加分不排除，候选集只看硬条件。
+    /// 默认：不进 WHERE，作为普通词交由字面与语义通道检索。
     #[default]
-    Soft,
-    /// 孤词降级：软条件拼进 WHERE（`红色` = 列出红色素材）。
+    Ignore,
+    /// 孤词降级：属性词拼进 WHERE（`红色` = 列出红色素材）。
     Hard,
 }
 
 impl FacetMode {
-    /// 按查询语义选模式：只剩软词时退回硬过滤。
+    /// 按查询语义选模式：只剩属性词时启用硬过滤。
     pub fn for_query(query: &ParsedQuery) -> Self {
         if query.facets_only() {
             Self::Hard
         } else {
-            Self::Soft
+            Self::Ignore
         }
     }
 }
@@ -88,8 +86,8 @@ pub fn to_sql(query: &ParsedQuery) -> Result<SqlFilter, AppError> {
 /// 两套条件都下推到 SQL：组内 OR、组间 AND。合并成**一个**候选集后，FTS 与向量
 /// 通道才共用同一批 rowid——否则先召回再过滤会出现「解释说命中、结果却被筛掉」。
 ///
-/// [`FacetMode::Soft`] 时软条件不进 WHERE（只由 [`facet_rowids`] 加分）；
-/// [`FacetMode::Hard`] 时按旧逻辑拼进 WHERE，供孤词路径复用同一份 SQL。
+/// [`FacetMode::Ignore`] 时属性词不进 WHERE；
+/// [`FacetMode::Hard`] 时拼进 WHERE，供孤词路径复用同一份 SQL。
 pub fn to_sql_with_filters(
     query: &ParsedQuery,
     filters: &ItemFilters,
@@ -99,8 +97,8 @@ pub fn to_sql_with_filters(
     if !query.has_hard_filters() && !has_facets && filters.is_empty() {
         return Ok(SqlFilter::default());
     }
-    if facet_mode == FacetMode::Soft && !query.has_hard_filters() && filters.is_empty() {
-        // 只有软条件：不进 WHERE（候选集 = 全集），交给 facet 通道加分
+    if facet_mode == FacetMode::Ignore && !query.has_hard_filters() && filters.is_empty() {
+        // 混合查询里的属性词不进 WHERE，交由字面与语义通道检索
         return Ok(SqlFilter::default());
     }
 
@@ -125,7 +123,7 @@ pub fn to_sql_with_filters(
         ));
     }
 
-    // 软条件：只有孤词降级（Hard）才进 WHERE；Soft 模式由 facet 通道负责加分
+    // 属性条件：只有孤词降级（Hard）才进 WHERE
     if facet_mode == FacetMode::Hard {
         push_hard_facets(&mut clauses, &mut params, query);
     }
@@ -228,69 +226,6 @@ fn push_hard_facets(clauses: &mut Vec<String>, params: &mut Vec<Value>, query: &
         params.push(Value::Integer(i64::from(has_formula)));
         clauses.push(format!("ins.has_formula = ?{}", params.len()));
     }
-}
-
-/// 软命中召回通道：命中的软条件越多排得越前，返回**有序** rowid。
-///
-/// 多软条件语义是 OR（任一命中即召回），`hits DESC` 让「全部命中」的素材优先；
-/// 同分再按 `captured_at DESC`、`rowid DESC`，与其它通道的平局键一致（可回放）。
-/// RRF 只用名次（[`crate::rank::rrf`]），所以这里不需要分数。
-pub fn facet_rowids(
-    library: &Library,
-    query: &ParsedQuery,
-    limit: u32,
-) -> Result<Vec<i64>, AppError> {
-    let mut params: Vec<Value> = Vec::new();
-    let mut cases: Vec<String> = Vec::new();
-
-    if let Some(colors) = query.color.as_ref().filter(|colors| !colors.is_empty()) {
-        let placeholders: Vec<String> = colors
-            .iter()
-            .map(|color| {
-                params.push(Value::Text(color.clone()));
-                format!("?{}", params.len())
-            })
-            .collect();
-        cases.push(format!(
-            "CASE WHEN ins.primary_color IN ({}) THEN 1 ELSE 0 END",
-            placeholders.join(", ")
-        ));
-    }
-    if let Some(chart) = &query.chart {
-        params.push(Value::Text(chart.clone()));
-        cases.push(format!(
-            "CASE WHEN ins.chart_type = ?{} COLLATE NOCASE THEN 1 ELSE 0 END",
-            params.len()
-        ));
-    }
-    if let Some(kind) = query.content_kind {
-        params.push(Value::Text(kind.as_str().to_string()));
-        cases.push(format!(
-            "CASE WHEN i.kind = ?{} THEN 1 ELSE 0 END",
-            params.len()
-        ));
-    }
-    if let Some(has_formula) = query.has_formula {
-        params.push(Value::Integer(i64::from(has_formula)));
-        cases.push(format!(
-            "CASE WHEN ins.has_formula = ?{} THEN 1 ELSE 0 END",
-            params.len()
-        ));
-    }
-    if cases.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    params.push(Value::Integer(i64::from(limit.max(1))));
-    let sql = format!(
-        "SELECT rowid FROM ( \
-           SELECT i.rowid AS rowid, i.captured_at AS captured_at, ({}) AS hits \
-           FROM items i LEFT JOIN insights ins ON ins.item_id = i.id \
-         ) WHERE hits > 0 ORDER BY hits DESC, captured_at DESC, rowid DESC LIMIT ?{}",
-        cases.join(" + "),
-        params.len()
-    );
-    library.candidate_rowids(&sql, &params)
 }
 
 /// 内存侧过滤（SQL 候选集之外的安全网 + 解释装配用）。
@@ -413,10 +348,9 @@ pub fn matched_labels_with_filters(
     labels
 }
 
-/// 该素材真正命中的**软**条件（解释面板的 `facets` 行）。
+/// 孤词路径下命中的属性过滤条件（`主色 红` / `图表 漏斗图` / `类型 图片` / `公式`）。
 ///
-/// 只在真正命中时列出（`主色 红` / `图表 漏斗图` / `类型 图片` / `公式`）：软命中是
-/// 「加分项」而不是「筛选条件」，把没命中的软词也列出来会让人以为它参与了过滤。
+/// 仅在 [`FacetMode::Hard`] 启用时并入 `Explanation::filters`。
 pub fn matched_facets(
     item: &visrecall_domain::Item,
     insight: Option<&visrecall_domain::Insight>,
@@ -529,13 +463,14 @@ mod tests {
         assert!(filter.clause.contains("t.name = ?9"));
         assert!(filter.clause.contains("ORDER BY i.captured_at DESC"));
 
-        // Soft：只剩硬条件（时间 2 + 应用 1 + 标签 2 = 5）
-        let soft = to_sql_with_filters(&query, &ItemFilters::default(), FacetMode::Soft).unwrap();
-        assert_eq!(soft.params.len(), 5);
-        assert_eq!(soft.placeholder_count(), soft.params.len());
-        assert!(!soft.clause.contains("primary_color"));
-        assert!(!soft.clause.contains("chart_type"));
-        assert!(!soft.clause.contains("has_formula"));
+        // Ignore：只剩硬条件（时间 2 + 应用 1 + 标签 2 = 5）
+        let ignored =
+            to_sql_with_filters(&query, &ItemFilters::default(), FacetMode::Ignore).unwrap();
+        assert_eq!(ignored.params.len(), 5);
+        assert_eq!(ignored.placeholder_count(), ignored.params.len());
+        assert!(!ignored.clause.contains("primary_color"));
+        assert!(!ignored.clause.contains("chart_type"));
+        assert!(!ignored.clause.contains("has_formula"));
     }
 
     #[test]
@@ -578,7 +513,7 @@ mod tests {
             lexical_terms: vec!["红色".into(), "预警".into()],
             ..solo
         };
-        assert_eq!(FacetMode::for_query(&mixed), FacetMode::Soft);
+        assert_eq!(FacetMode::for_query(&mixed), FacetMode::Ignore);
     }
 
     #[test]

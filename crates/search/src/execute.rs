@@ -1,4 +1,4 @@
-//! 三路召回编排（design §6.3）：parse → embed → 候选 SQL → FTS → 向量 → 软命中 → RRF
+//! 双路召回编排（design §6.3）：parse → embed → 候选 SQL → FTS → 向量 → RRF
 //! → 装配解释。
 //!
 //! 与 `app-core` 的分工：本模块是**同步纯编排**，嵌入与向量索引都从外部注入
@@ -7,10 +7,6 @@
 //!
 //! 降级语义：`embed` 为 `None` 或未就绪 → 跳过向量通道，`semantic_used=false`，
 //! FTS/过滤器结果照常返回（P3-R09「语义模型未就绪检索仍可用」）。
-//!
-//! 软命中（颜色 / 图表 / 素材类型 / 公式）走**第三路纯 SQL 通道**：主色与图表类型不在
-//! FTS 索引里（`document.rs` 只有 6 个文本字段），塞进索引要全库重建且污染 BM25；
-//! RRF 只用名次，因此这一路只需要有序 rowid（[`filters::facet_rowids`]）。
 
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
@@ -88,7 +84,7 @@ pub struct SearchDeps<'a> {
 
 /// 执行一次检索（同步）。
 ///
-/// 软条件默认是「加分项」；只有孤词（[`ParsedQuery::facets_only`]）才退回硬过滤，
+/// 只有孤词（[`ParsedQuery::facets_only`]）才把属性词作为硬过滤条件，
 /// 且硬过滤 0 命中时自动放宽重跑一次（D3-Q07）。
 pub fn search(deps: SearchDeps<'_>, request: SearchRequest) -> Result<SearchOutcome, AppError> {
     let started = Instant::now();
@@ -99,7 +95,7 @@ pub fn search(deps: SearchDeps<'_>, request: SearchRequest) -> Result<SearchOutc
     let facet_mode = FacetMode::for_query(&parsed);
     let mut attempt = run_once(&deps, &parsed, &request.filters, facet_mode, limit, false)?;
 
-    // 孤词硬过滤 0 命中 → 清空软条件重跑（保留界面筛选与 `app:X`）
+    // 孤词硬过滤 0 命中 → 清空属性条件重跑（保留界面筛选与 `app:X`）
     if facet_mode == FacetMode::Hard && attempt.hits.is_empty() && parsed.has_facets() {
         parsed.color = None;
         parsed.chart = None;
@@ -110,7 +106,7 @@ pub fn search(deps: SearchDeps<'_>, request: SearchRequest) -> Result<SearchOutc
             &deps,
             &parsed,
             &request.filters,
-            FacetMode::Soft,
+            FacetMode::Ignore,
             limit,
             true,
         )?;
@@ -155,7 +151,7 @@ struct Attempt {
     semantic_used: bool,
 }
 
-/// 跑一遍完整的三路召回。`relaxed` 只影响解释文案（「条件已放宽」）。
+/// 跑一遍完整的双路召回。`relaxed` 只影响解释文案（「条件已放宽」）。
 fn run_once(
     deps: &SearchDeps<'_>,
     parsed: &ParsedQuery,
@@ -193,25 +189,10 @@ fn run_once(
     };
     let vec_rowids: HashSet<i64> = vec_channel.iter().map(|(rowid, _)| *rowid).collect();
 
-    // 5) 软命中路（只在 Soft 模式；Hard 模式已进 WHERE，不重复计分）
-    let facet_channel: Vec<(i64, f32)> = if facet_mode == FacetMode::Soft && parsed.has_facets() {
-        filters::facet_rowids(deps.library, parsed, CHANNEL_LIMIT)?
-            .into_iter()
-            .map(|rowid| (rowid, 0.0))
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let facet_rowids: HashSet<i64> = facet_channel.iter().map(|(rowid, _)| *rowid).collect();
-
-    // 6) 取回素材（平局键、装配与过滤都要用）
+    // 5) 取回素材（平局键、装配与过滤都要用）
     let mut rowids: Vec<i64> = Vec::new();
     let mut seen: HashSet<i64> = HashSet::new();
-    for rowid in fts_rowids
-        .iter()
-        .chain(vec_rowids.iter())
-        .chain(facet_rowids.iter())
-    {
+    for rowid in fts_rowids.iter().chain(vec_rowids.iter()) {
         if seen.insert(*rowid) {
             rowids.push(*rowid);
         }
@@ -235,9 +216,9 @@ fn run_once(
             .unwrap_or((0, rowid))
     };
 
-    // 7) 融合 + filters-only 尾部（score = 0，按 captured_at DESC）
+    // 6) 融合 + filters-only 尾部（score = 0，按 captured_at DESC）
     let mut fused = rank::rrf(
-        &[&fts_channel[..], &vec_channel[..], &facet_channel[..]],
+        &[&fts_channel[..], &vec_channel[..]],
         deps.rrf.clone(),
         &tie_break,
     );
@@ -245,11 +226,7 @@ fn run_once(
         .as_ref()
         .map(|all| {
             all.iter()
-                .filter(|rowid| {
-                    !fts_rowids.contains(rowid)
-                        && !vec_rowids.contains(rowid)
-                        && !facet_rowids.contains(rowid)
-                })
+                .filter(|rowid| !fts_rowids.contains(rowid) && !vec_rowids.contains(rowid))
                 .map(|rowid| (*rowid, 0.0))
                 .collect()
         })
@@ -261,8 +238,26 @@ fn run_once(
     });
     fused.extend(only_filters);
 
-    // 8) 装配解释 + 内存侧过滤（failed 素材不过滤，与列表口径一致）
+    // 7) 装配解释 + 内存侧过滤（failed 素材不过滤，与列表口径一致）
     let snippet_map = snippet_terms(&fts_hits);
+    let fts_info_map: HashMap<i64, (u32, Option<String>)> = fts_hits
+        .iter()
+        .enumerate()
+        .map(|(index, hit)| {
+            let rank = u32::try_from(index + 1).unwrap_or(u32::MAX);
+            let snippet = hit.snippet.trim();
+            let snippet = (!snippet.is_empty()).then(|| snippet.to_string());
+            (hit.rowid, (rank, snippet))
+        })
+        .collect();
+    let vec_info_map: HashMap<i64, (f32, u32)> = vec_channel
+        .iter()
+        .enumerate()
+        .map(|(index, (rowid, sim))| {
+            let rank = u32::try_from(index + 1).unwrap_or(u32::MAX);
+            (*rowid, (*sim, rank))
+        })
+        .collect();
     let mut hits: Vec<ScoredItem> = Vec::with_capacity(fused.len());
     for (rowid, score) in fused {
         let Some(item) = by_rowid.get(&rowid) else {
@@ -273,19 +268,24 @@ fn run_once(
             continue;
         }
         let terms = matched_terms(item, insight, parsed, snippet_map.get(&rowid));
-        let mut facets = filters::matched_facets(item, insight, parsed);
-        if relaxed {
-            facets.push("条件已放宽".to_string());
+        let mut filter_labels =
+            filters::matched_labels_with_filters(item, insight, parsed, filters_in);
+        if facet_mode == FacetMode::Hard {
+            filter_labels.extend(filters::matched_facets(item, insight, parsed));
         }
+        if relaxed {
+            filter_labels.push("条件已放宽".to_string());
+        }
+        let vec_info = vec_info_map.get(&rowid).copied();
+        let fts_info = fts_info_map.get(&rowid);
         let explanation = Explanation {
-            filters: filters::matched_labels_with_filters(item, insight, parsed, filters_in),
-            facets,
+            filters: filter_labels,
             terms: terms.clone(),
-            // 仅语义命中：非 FTS + 无硬条件 + 无软命中 + 无界面筛选
-            semantic: !fts_rowids.contains(&rowid)
-                && !parsed.has_hard_filters()
-                && !parsed.has_facets()
-                && filters_in.is_empty(),
+            semantic: vec_info.is_some(),
+            semantic_score: vec_info.map(|(sim, _)| sim),
+            semantic_rank: vec_info.map(|(_, rank)| rank),
+            fts_rank: fts_info.map(|(rank, _)| *rank),
+            snippet: fts_info.and_then(|(_, snippet)| snippet.clone()),
         };
         hits.push(ScoredItem {
             item: item.clone(),

@@ -181,6 +181,174 @@
   opacity: 0.6;
 }
 
+/* ============ 详情页白盒检索命中区块（仅搜索态展示） ============ */
+/* 细线索引表风格：无嵌套卡片、无彩点装饰、无单侧色条，纯水墨层级对齐详情元信息。 */
+.d-explain-list {
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.d-explain-row {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+  padding: 9px 0;
+}
+
+.d-explain-row + .d-explain-row {
+  border-top: 1px solid var(--line);
+}
+
+.d-explain-key {
+  margin: 0;
+  padding-top: 2px;
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--ink-3);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.d-explain-val {
+  margin: 0;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+
+.d-explain-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.d-explain-pct {
+  flex: 0 0 auto;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.d-explain-meter {
+  flex: 1;
+  min-width: 48px;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.d-explain-meter > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ink);
+}
+
+.d-explain-rank {
+  flex: 0 0 auto;
+  margin-left: auto;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+}
+
+.d-explain-terms {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.d-explain-term {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  color: var(--ink);
+  font-size: 11px;
+  line-height: 1.55;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.d-explain-snippet {
+  margin: 7px 0 0;
+  color: var(--ink-2);
+  font-size: 11.5px;
+  line-height: 1.7;
+  word-break: break-word;
+}
+
+.d-explain-mark {
+  padding: 0 2px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--hue-ochre) 16%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--hue-ochre) 48%, transparent);
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.d-explain-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.d-explain-filter {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 1px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--line-2);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 11px;
+  line-height: 1.55;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.d-explain-filter.is-relaxed {
+  border-style: dashed;
+  color: var(--ink-3);
+}
+
+.d-explain-text {
+  font-size: 11.5px;
+  color: var(--ink);
+}
+
+.d-explain-muted {
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.d-explain-warn {
+  font-size: 11.5px;
+  color: var(--hue-ochre);
+}
+
+.d-explain-note {
+  margin: 6px 0 0;
+  color: var(--hue-ochre);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
 .d-sec {
   margin-top: 20px;
 }

@@ -147,16 +147,13 @@ pub struct ParsedQueryDto {
     /// 所以标签必须与原文一一对应。时间条件不在这里（原文已被解析器吞掉），
     /// 前端用 `time` 字段渲染成不可移除的提示。
     pub chips: Vec<String>,
-    /// 软命中标签（带「(参考)」后缀），**仅供解释条与调试**，不渲染成 chips。
-    pub soft_chips: Vec<String>,
-    /// 软命中的原词（`红色预警` → `红色`）。
+    /// 识别到的属性词（`红色预警` → `红色`）。
     pub facet_words: Vec<String>,
 }
 
 impl From<visrecall_domain::search::ParsedQuery> for ParsedQueryDto {
     fn from(parsed: visrecall_domain::search::ParsedQuery) -> Self {
         let chips = parsed.chips();
-        let soft_chips = parsed.soft_chips();
         Self {
             time: parsed.time.map(|time| TimeRangeDto {
                 from: time.from,
@@ -170,7 +167,6 @@ impl From<visrecall_domain::search::ParsedQuery> for ParsedQueryDto {
             tags: parsed.tags,
             semantic_text: parsed.semantic_text,
             chips,
-            soft_chips,
             facet_words: parsed.facet_words,
         }
     }
@@ -218,16 +214,24 @@ impl ItemFiltersDto {
     }
 }
 
-/// 命中解释（ExplainBar 用）。
+/// 命中解释（详情页双路白盒解释用）。
 #[derive(Debug, Clone, PartialEq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ExplanationDto {
-    /// 命中的硬条件（`#tag` / `来自 app` / 界面筛选）。
+    /// 命中的过滤条件（`#tag` / `来自 app` / 时间 / 界面筛选 / 孤词属性条件 / `条件已放宽`）。
     pub filters: Vec<String>,
-    /// 命中的软条件（`主色 红` / `图表 漏斗图` / `类型 图片` / `公式`）。
-    pub facets: Vec<String>,
+    /// FTS 命中的词。
     pub terms: Vec<String>,
+    /// 是否由语义向量通道召回（与 FTS / 过滤条件并列展示，不再被吞没）。
     pub semantic: bool,
+    /// 向量通道原始余弦相似度（`0.0..=1.0`）。
+    pub semantic_score: Option<f32>,
+    /// 向量通道名次（1-based）。
+    pub semantic_rank: Option<u32>,
+    /// 字面 FTS 通道名次（1-based）。
+    pub fts_rank: Option<u32>,
+    /// FTS 命中上下文片段（含 `«»` 高亮标记）。
+    pub snippet: Option<String>,
 }
 
 /// 一条检索结果。
@@ -1150,7 +1154,7 @@ pub async fn restart_app(app: tauri::AppHandle) -> Result<(), ApiError> {
 }
 
 /// 所有阶段 01 命令的注册点；命令同时带 `#[tauri::command]` 与 `#[specta::specta]`。
-/// 检索（三路召回 + RRF）；解析是纯规则快路径，不阻塞。
+/// 检索（双路召回 + RRF）；解析是纯规则快路径，不阻塞。
 #[tauri::command]
 #[specta::specta]
 pub async fn search_items(
@@ -1174,9 +1178,12 @@ pub async fn search_items(
                 score: hit.score,
                 explanation: ExplanationDto {
                     filters: hit.explanation.filters,
-                    facets: hit.explanation.facets,
                     terms: hit.explanation.terms,
                     semantic: hit.explanation.semantic,
+                    semantic_score: hit.explanation.semantic_score,
+                    semantic_rank: hit.explanation.semantic_rank,
+                    fts_rank: hit.explanation.fts_rank,
+                    snippet: hit.explanation.snippet,
                 },
             })
             .collect();

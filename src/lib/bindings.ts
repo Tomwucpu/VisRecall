@@ -78,7 +78,7 @@ export const commands = {
 	pickDirectory: () => __TAURI_INVOKE<string | null>("pick_directory"),
 	/**
 	 *  所有阶段 01 命令的注册点；命令同时带 `#[tauri::command]` 与 `#[specta::specta]`。
-	 *  检索（三路召回 + RRF）；解析是纯规则快路径，不阻塞。
+	 *  检索（双路召回 + RRF）；解析是纯规则快路径，不阻塞。
 	 */
 	searchItems: (raw: string, limit: number | null, filters: ItemFiltersDto_Deserialize | null) => __TAURI_INVOKE<SearchResponseDto_Serialize>("search_items", { raw, limit, filters }),
 	/**  探测指定模型 id：连通性 + 视觉能力 + 延迟（按该模型已保存的协议）。 */
@@ -231,14 +231,43 @@ export type EmbeddingRebuildDto = {
 	switched: boolean,
 };
 
-/**  命中解释（ExplainBar 用）。 */
-export type ExplanationDto = {
-	/**  命中的硬条件（`#tag` / `来自 app` / 界面筛选）。 */
+/**  命中解释（详情页双路白盒解释用）。 */
+export type ExplanationDto = ExplanationDto_Serialize | ExplanationDto_Deserialize;
+
+/**  命中解释（详情页双路白盒解释用）。 */
+export type ExplanationDto_Deserialize = {
+	/**  命中的过滤条件（`#tag` / `来自 app` / 时间 / 界面筛选 / 孤词属性条件 / `条件已放宽`）。 */
 	filters: string[],
-	/**  命中的软条件（`主色 红` / `图表 漏斗图` / `类型 图片` / `公式`）。 */
-	facets: string[],
+	/**  FTS 命中的词。 */
 	terms: string[],
+	/**  是否由语义向量通道召回（与 FTS / 过滤条件并列展示，不再被吞没）。 */
 	semantic: boolean,
+	/**  向量通道原始余弦相似度（`0.0..=1.0`）。 */
+	semanticScore?: number | null,
+	/**  向量通道名次（1-based）。 */
+	semanticRank?: number | null,
+	/**  字面 FTS 通道名次（1-based）。 */
+	ftsRank?: number | null,
+	/**  FTS 命中上下文片段（含 `«»` 高亮标记）。 */
+	snippet?: string | null,
+};
+
+/**  命中解释（详情页双路白盒解释用）。 */
+export type ExplanationDto_Serialize = {
+	/**  命中的过滤条件（`#tag` / `来自 app` / 时间 / 界面筛选 / 孤词属性条件 / `条件已放宽`）。 */
+	filters: string[],
+	/**  FTS 命中的词。 */
+	terms: string[],
+	/**  是否由语义向量通道召回（与 FTS / 过滤条件并列展示，不再被吞没）。 */
+	semantic: boolean,
+	/**  向量通道原始余弦相似度（`0.0..=1.0`）。 */
+	semanticScore: number | null,
+	/**  向量通道名次（1-based）。 */
+	semanticRank: number | null,
+	/**  字面 FTS 通道名次（1-based）。 */
+	ftsRank: number | null,
+	/**  FTS 命中上下文片段（含 `«»` 高亮标记）。 */
+	snippet: string | null,
 };
 
 export type FileSelectionDto = FileSelectionDto_Serialize | FileSelectionDto_Deserialize;
@@ -560,9 +589,7 @@ export type ParsedQueryDto_Deserialize = {
 	 *  前端用 `time` 字段渲染成不可移除的提示。
 	 */
 	chips: string[],
-	/**  软命中标签（带「(参考)」后缀），**仅供解释条与调试**，不渲染成 chips。 */
-	softChips: string[],
-	/**  软命中的原词（`红色预警` → `红色`）。 */
+	/**  识别到的属性词（`红色预警` → `红色`）。 */
 	facetWords: string[],
 };
 
@@ -584,9 +611,7 @@ export type ParsedQueryDto_Serialize = {
 	 *  前端用 `time` 字段渲染成不可移除的提示。
 	 */
 	chips: string[],
-	/**  软命中标签（带「(参考)」后缀），**仅供解释条与调试**，不渲染成 chips。 */
-	softChips: string[],
-	/**  软命中的原词（`红色预警` → `红色`）。 */
+	/**  识别到的属性词（`红色预警` → `红色`）。 */
 	facetWords: string[],
 };
 
@@ -660,14 +685,14 @@ export type SearchHitDto = SearchHitDto_Serialize | SearchHitDto_Deserialize;
 export type SearchHitDto_Deserialize = {
 	item: ItemDto_Deserialize,
 	score: number | null,
-	explanation: ExplanationDto,
+	explanation: ExplanationDto_Deserialize,
 };
 
 /**  一条检索结果。 */
 export type SearchHitDto_Serialize = {
 	item: ItemDto_Serialize,
 	score: number | null,
-	explanation: ExplanationDto,
+	explanation: ExplanationDto_Serialize,
 };
 
 /**  `search_items` 的响应。 */

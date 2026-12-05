@@ -18,6 +18,8 @@ import { ConfirmDialog } from "../common/ConfirmDialog";
 import type { ItemCardData } from "../library/ItemCard";
 import { displayTitle } from "../../lib/itemText";
 import { ImageOverlay } from "./ImageOverlay";
+import { SearchExplainSection } from "./SearchExplainSection";
+import type { ExplanationDto } from "../../lib/searchTypes";
 
 type Props = {
   item: ItemCardData;
@@ -28,6 +30,10 @@ type Props = {
   onDeleted?: (id: string) => void;
   /** 跳转到「设置 → 模型」分栏（未开云端开关或配置/密钥错误时给出快捷入口）。 */
   onOpenModelSettings?: () => void;
+  /** 搜索态下当前素材的白盒命中解释；普通浏览态不传，详情页不展示该区块。 */
+  searchExplanation?: ExplanationDto;
+  /** 语义引擎是否就绪（配合 `searchExplanation` 使用）。 */
+  semanticReady?: boolean;
 };/** 备注上限（契约草案：10000 字，超限阻止输入而不是截断保存）。 */
 const NOTE_LIMIT = 10_000;
 
@@ -85,7 +91,15 @@ const REFERENCE_STATUS_LABEL: Record<string, string> = {
  * 缺能力处一律显式占位（「待阶段 02 提供」），不显示任何伪造内容。
  * AI 描述区块只渲染 `SUMMARY_PLACEHOLDER`，复制按钮始终禁用（红线）。
  */
-export function DetailPanel({ item, onClose, onRename, onDeleted, onOpenModelSettings }: Props) {
+export function DetailPanel({
+  item,
+  onClose,
+  onRename,
+  onDeleted,
+  onOpenModelSettings,
+  searchExplanation,
+  semanticReady = true,
+}: Props) {
   const queryClient = useQueryClient();
   const detail = useQuery({
     queryKey: queryKeys.detail(item.id),
@@ -570,6 +584,13 @@ export function DetailPanel({ item, onClose, onRename, onDeleted, onOpenModelSet
                 </button>
               )}
             </div>
+          )}
+
+          {searchExplanation !== undefined && (
+            <SearchExplainSection
+              explanation={searchExplanation}
+              semanticReady={semanticReady}
+            />
           )}
 
           <section className="d-sec">

@@ -62,14 +62,15 @@ impl ItemFilters {
     }
 }
 
-/// 解析后的查询：硬过滤 + 软命中 + 语义文本 + 字面词。
+/// 解析后的查询：硬过滤 + 孤词属性条件 + 语义文本 + 字面词。
 ///
-/// 两类条件的语义差别（本模块的「一个词只消费一次」纪律据此分层）：
-/// - **硬条件**（`time` / `app` / `tags`）从 `semantic_text` 里**剥离**——它们被下推成
-///   WHERE，同时再进语义通道只会让同一段文字既过滤又打分（「上个月」）；
-/// - **软条件**（`color` / `chart` / `content_kind` / `has_formula`）**不剥离**，原词仍留在
-///   `semantic_text` / `lexical_terms` 里，只额外提供一条「软命中」召回通道。词边界与
-///   单字守卫在解析器里完成（`红楼` 不该被读成「红」）。
+/// 分层纪律：
+/// - **硬条件**（`time` / `app` / `tags`）从 `semantic_text` 里**剥离**，下推到候选集
+///   SQL `WHERE`；
+/// - **属性词**（`color` / `chart` / `content_kind` / `has_formula`）**不剥离**，原词继续
+///   参与 `semantic_text` 与 `lexical_terms`。混合查询（如 `红色预警`）只走字面 + 语义双路；
+///   只有整条查询仅由属性词构成（[`Self::facets_only`]，如 `红色`、`柱状图`）时才作为过滤条件，
+///   且 0 命中时自动放宽回普通双路检索。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ParsedQuery {
@@ -158,8 +159,7 @@ impl ParsedQuery {
     /// 两类条件**不在**这里：
     /// - 时间：原词（`今天` / `最近7天`）已被解析器从语义文本里剥离，删不回来，前端
     ///   直接用 [`Self::time`] 渲染成不可移除的提示；
-    /// - 软命中（颜色 / 图表 / 类型 / 公式）：只加分不排除，用户不需要「取消」，
-    ///   由每条结果的 [`Explanation::facets`] 说明，不做成标签。
+    /// - 属性词（颜色 / 图表 / 类型 / 公式）：混合查询中仅作普通词参与检索，不作为条件标签。
     pub fn chips(&self) -> Vec<String> {
         let mut chips = Vec::new();
         if let Some(app) = &self.app {
@@ -173,52 +173,30 @@ impl ParsedQuery {
         }
         chips
     }
-
-    /// 软命中标签（带「(参考)」后缀）。
-    ///
-    /// **不再渲染成 chips**：软条件只加分不排除，做成标签会让用户以为可以「取消」。
-    /// 保留这个口径供解释条、日志与调试查看「系统实际识别到了哪些参考条件」。
-    pub fn soft_chips(&self) -> Vec<String> {
-        if !self.facet_words.is_empty() {
-            return self
-                .facet_words
-                .iter()
-                .map(|word| format!("{word}(参考)"))
-                .collect();
-        }
-        // 手工构造（或旧记录反序列化）时没有原词，退回枚举标签，避免与条件不一致
-        let mut chips = Vec::new();
-        if let Some(colors) = self.color.as_ref().filter(|colors| !colors.is_empty()) {
-            chips.push(format!("{}(参考)", colors.join("/")));
-        }
-        if let Some(chart) = &self.chart {
-            chips.push(format!("{chart}(参考)"));
-        }
-        if let Some(kind) = &self.content_kind {
-            chips.push(format!("{}(参考)", kind.label_zh()));
-        }
-        if self.has_formula == Some(true) {
-            chips.push("公式(参考)".to_string());
-        }
-        chips
-    }
 }
 
-/// 一条命中结果的解释（design §4.5 / §6.3）。
+/// 一条命中结果的解释（双路召回白盒明细：语义向量 + 字面 FTS + 过滤条件）。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Explanation {
-    /// 实际命中的**硬**条件（中文展示，如「#工作」）。
+    /// 实际命中的过滤条件（中文展示，如「#工作」「来自 chrome」「主色 红」「条件已放宽」）。
     pub filters: Vec<String>,
-    /// 实际命中的**软**条件（如「主色 红」「图表 漏斗图」「类型 图片」）。
-    ///
-    /// 与 `filters` 分开：软条件只加分不排除，混在一起会让用户以为它们筛掉了结果。
-    #[serde(default)]
-    pub facets: Vec<String>,
     /// FTS 实际命中的词（与查询词的交集）。
     pub terms: Vec<String>,
-    /// 仅语义命中（无 FTS 命中、无硬条件、无软命中）。
+    /// 是否由语义向量通道召回（不再因同时命中 FTS 或过滤条件而置 false）。
     pub semantic: bool,
+    /// 向量通道原始余弦相似度（`0.0..=1.0`），未进入语义通道时为 `None`。
+    #[serde(default)]
+    pub semantic_score: Option<f32>,
+    /// 向量通道名次（1-based），未进入语义通道时为 `None`。
+    #[serde(default)]
+    pub semantic_rank: Option<u32>,
+    /// 字面 FTS 通道名次（1-based），未进入 FTS 通道时为 `None`。
+    #[serde(default)]
+    pub fts_rank: Option<u32>,
+    /// FTS 命中上下文片段（含 `«»` 高亮标记），未命中 FTS 时为 `None`。
+    #[serde(default)]
+    pub snippet: Option<String>,
 }
 
 /// 一条带分数与解释的搜索结果。
@@ -328,12 +306,6 @@ mod tests {
         assert!(
             !query.chips().iter().any(|chip| chip.contains("时间")),
             "时间条件由前端用 time 字段渲染（不可移除）"
-        );
-
-        // 软命中口径仍保留，供解释条与调试使用
-        assert_eq!(
-            query.soft_chips(),
-            vec!["橙色(参考)".to_string(), "漏斗图(参考)".to_string()]
         );
     }
 }

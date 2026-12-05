@@ -7,6 +7,8 @@ type Props = {
   busy?: boolean;
   /** 语义通道是否就绪；`false` 时显示降级提示（P3-R09）。 */
   semanticReady?: boolean;
+  /** 最近一次检索耗时（毫秒）；非搜索态或检索进行中隐藏。 */
+  tookMs?: number | null;
   placeholder?: string;
 };
 
@@ -21,6 +23,7 @@ export function SearchBar({
   onChange,
   busy = false,
   semanticReady = true,
+  tookMs = null,
   placeholder = "搜索素材...",
 }: Props) {
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -83,6 +86,18 @@ export function SearchBar({
         >
           清空
         </button>
+      )}
+      {value.trim().length > 0 && !busy && tookMs !== null && Number.isFinite(tookMs) && (
+        <span
+          className="search-took"
+          title={
+            semanticReady
+              ? `本次双路检索耗时 ${Math.round(tookMs)} ms`
+              : `本次字面与条件检索耗时 ${Math.round(tookMs)} ms`
+          }
+        >
+          {Math.round(tookMs)} ms
+        </span>
       )}
       <kbd className="search-kbd" aria-hidden="true">
         Ctrl K

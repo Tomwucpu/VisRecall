@@ -21,70 +21,43 @@ export type SearchResponse = SearchResponseDto;
 /** 检索状态：`idle` 空查询、`ready` 有结果、`error` 失败。 */
 export type SearchStatus = "idle" | "ready" | "error";
 
-/** 命中来源（ExplainBar 文案与卡片徽标共用）。 */
-export type HitSource = "fts" | "semantic" | "facet" | "filter";
-
-/** 命中来源：语义 > 字面 > 软命中 > 仅硬条件。 */
-export function hitSource(explanation: ExplanationDto): HitSource {
-  if (explanation.semantic) {
-    return "semantic";
-  }
-  if (explanation.terms.length > 0) {
-    return "fts";
-  }
-  if ((explanation.facets?.length ?? 0) > 0) {
-    // 软命中（颜色/图表/类型/公式）：只加分不排除，所以文案不能写「仅满足筛选条件」
-    return "facet";
-  }
-  return "filter";
-}
-
-/** 命中来源的中文短标签（卡片徽标）。 */
-export function hitSourceLabel(source: HitSource): string {
-  switch (source) {
-    case "semantic":
-      return "语义命中";
-    case "fts":
-      return "字面命中";
-    case "facet":
-      return "软命中";
-    default:
-      return "条件命中";
-  }
-}
-
-/** 命中来源的长文案（ExplainBar 的一句话解释）。 */
-export function hitSourceSentence(
-  source: HitSource,
-  terms: string[],
-  facets: string[] = [],
-): string {
-  switch (source) {
-    case "semantic":
-      return "按语义相关性匹配";
-    case "fts":
-      return terms.length > 0 ? `命中文字：${terms.join("、")}` : "命中文字";
-    case "facet":
-      return facets.length > 0 ? `参考条件命中：${facets.join("、")}` : "参考条件命中";
-    default:
-      return "仅满足筛选条件";
-  }
-}
-
 export type { ItemDto };
 
-/** 软命中 chip 的后缀（后端 `soft_chips` 统一加，用于区分「参考条件」）。 */
-export const SOFT_CHIP_SUFFIX = "(参考)";
+export type SnippetSegment = {
+  text: string;
+  hit: boolean;
+};
 
-/** 软 chip 是否「只加分不排除」的参考条件。 */
-export function isSoftChip(chip: string): boolean {
-  return chip.trim().endsWith(SOFT_CHIP_SUFFIX);
-}
-
-/** 去掉软 chip 的「(参考)」后缀，得到原文里的词。 */
-export function softWordOf(chip: string): string {
-  const text = chip.trim();
-  return isSoftChip(text) ? text.slice(0, -SOFT_CHIP_SUFFIX.length).trim() : text;
+/**
+ * 将后端 FTS snippet 中的 `«...»` 标记安全切分为普通文本与高亮片段。
+ * 绝不使用 `dangerouslySetInnerHTML`，确保原文中的特殊字符或 HTML 标签由 React 自动转义。
+ */
+export function parseSnippetSegments(snippet: string): SnippetSegment[] {
+  const segments: SnippetSegment[] = [];
+  let cursor = 0;
+  while (cursor < snippet.length) {
+    const start = snippet.indexOf("«", cursor);
+    if (start === -1) {
+      if (cursor < snippet.length) {
+        segments.push({ text: snippet.slice(cursor), hit: false });
+      }
+      break;
+    }
+    const end = snippet.indexOf("»", start + 1);
+    if (end === -1) {
+      segments.push({ text: snippet.slice(cursor), hit: false });
+      break;
+    }
+    if (start > cursor) {
+      segments.push({ text: snippet.slice(cursor, start), hit: false });
+    }
+    const marked = snippet.slice(start + 1, end);
+    if (marked.length > 0) {
+      segments.push({ text: marked, hit: true });
+    }
+    cursor = end + 1;
+  }
+  return segments;
 }
 
 /**
@@ -125,24 +98,4 @@ export function stripChip(raw: string, chip: string): string {
   }
   // 一个都删不掉（例如「时间」chip 对应的词已被解析器吞掉）：保持原样
   return raw;
-}
-
-/**
- * 把软词改写成引号字面量：`红色预警` → `"红色" 预警`。
- *
- * **暂未接入 UI**：R2 决定不把软命中做成 chip（只加分不排除，用户不需要「取消」），
- * 所以没有入口调用它。留在这里是因为「想搜这两个字但不想按参考条件排序」是真实需求，
- * 将来若在结果区或搜索框旁加开关，直接复用即可（引号通道是既有语法，后端零改动）。
- * 词不在原文里时原样返回，由调用方决定是否重搜。
- */
-export function literalizeChip(raw: string, chip: string): string {
-  const word = softWordOf(chip);
-  if (word.length === 0 || !raw.includes(word)) {
-    return raw;
-  }
-  const literal = `"${word}"`;
-  if (raw.includes(literal)) {
-    return raw;
-  }
-  return raw.replace(word, literal);
 }

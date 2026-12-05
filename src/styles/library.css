@@ -11,15 +11,14 @@
 }
 
 /*
- * 固定轨道网格：卡片恒为 228px 宽，窗口或详情面板变化只增减列数，单卡尺寸不变。
- * 列数算不尽时剩下的宽度由 `space-between` 均摊到列距，避免右侧出现大片空白；
- * `min(210px, 100%)` 是极窄容器（窗口最小宽 + 详情列）下的兜底，让唯一一列等比收缩。
+ * 弹性自适应网格：卡片随窗口及侧栏/详情面板开合等比伸缩铺满容器，列距均匀无多余留白；
+ * `auto-fill` 保证结果不足一行时仍保持自然列宽，不会被拉成通栏长条；
+ * `min(220px, 100%)` 是极窄容器下的兜底，让唯一一列等比收缩不溢出。
  */
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(210px, 100%), 228px));
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
   gap: 16px;
-  justify-content: space-between;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -129,52 +128,91 @@
   color: var(--ink-3);
 }
 
+/* 极简画廊正文：仅保留单行截断标题与同行淡色相对时间，搜索态与浏览态完全统一。 */
 .card-body {
-  flex: 1;
-  padding: 11px 13px 10px;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  min-width: 0;
 }
 
 .card-title {
+  flex: 1;
+  min-width: 0;
   margin: 0;
   font-size: 12.8px;
   font-weight: 500;
   letter-spacing: 0.01em;
+  line-height: 1.4;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.card-meta {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin-top: 5px;
+.card-time {
+  flex: 0 0 auto;
   font-family: var(--mono);
   font-size: 10px;
   color: var(--ink-3);
   letter-spacing: 0.02em;
-  min-width: 0;
-}
-
-.card-meta > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.card-meta .card-time {
-  flex: 0 0 auto;
-  overflow: visible;
+/* 次要元信息（主色点 · 类型 · 来源应用）：退居缩略图底部悬停毛玻璃浮层，避免挤压标题。 */
+.card-thumb-meta {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 6px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 12px);
+  width: fit-content;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--surface) 86%, transparent);
+  border: 1px solid var(--line-2);
+  backdrop-filter: blur(8px);
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--ink-2);
+  letter-spacing: 0.02em;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(4px);
+  transition:
+    opacity 0.18s var(--ease),
+    transform 0.2s var(--ease);
 }
 
-.card-meta .dot {
+.card:hover .card-thumb-meta,
+.card:focus-within .card-thumb-meta {
+  opacity: 1;
+  transform: none;
+}
+
+.card-thumb-meta > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.card-thumb-meta .card-kind {
+  flex: 0 0 auto;
+}
+
+.card-thumb-meta .dot {
   width: 2px;
   height: 2px;
   border-radius: 50%;
   background: currentColor;
   opacity: 0.6;
   flex: 0 0 2px;
-  overflow: visible;
 }
 
 .hue-dot {

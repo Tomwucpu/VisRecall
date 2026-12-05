@@ -48,3 +48,16 @@ test("focuses on Ctrl+K and shows the degraded hint when semantics is off", () =
   expect(input).toHaveFocus();
   expect(screen.getByText("语义未就绪")).toBeInTheDocument();
 });
+
+test("shows search elapsed time only when query is active and not busy", () => {
+  const { rerender } = render(
+    <SearchBar value="发票" onChange={() => {}} busy={false} tookMs={18} />,
+  );
+  expect(screen.getByText("18 ms")).toBeInTheDocument();
+
+  rerender(<SearchBar value="发票" onChange={() => {}} busy tookMs={18} />);
+  expect(screen.queryByText("18 ms")).not.toBeInTheDocument();
+
+  rerender(<SearchBar value="" onChange={() => {}} busy={false} tookMs={18} />);
+  expect(screen.queryByText("18 ms")).not.toBeInTheDocument();
+});

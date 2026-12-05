@@ -51,6 +51,14 @@
   white-space: nowrap;
 }
 
+.search-took {
+  flex: 0 0 auto;
+  color: var(--ink-3);
+  font: 10px var(--mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .search-clear {
   flex: none;
 }
@@ -147,69 +155,10 @@
   font-size: 11px;
 }
 
-.search-result {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
 .search-total {
   margin: 12px 0 0;
   color: var(--ink-3);
   font-size: 11px;
-}
-
-.card-hit {
-  display: inline-block;
-  margin-bottom: 5px;
-  padding: 2px 6px;
-  border-radius: 4px;
-  background: var(--surface-3);
-  color: var(--ink-2);
-  font-size: 10px;
-}
-
-.card-summary {
-  margin: 0 0 6px;
-  color: var(--ink-2);
-  font-size: 11px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.explain-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 6px;
-  border-left: 2px solid var(--hue-ash);
-  color: var(--ink-2);
-  font-size: 10px;
-}
-
-.explain-bar.is-semantic { border-left-color: var(--hue-plum); }
-.explain-bar.is-fts { border-left-color: var(--hue-jade); }
-.explain-bar.is-facet { border-left-color: var(--hue-jade); }
-.explain-bar.is-filter { border-left-color: var(--hue-ochre); }
-
-.explain-filter {
-  padding: 1px 5px;
-  border-radius: 3px;
-  background: var(--surface-3);
-}
-
-/* 软命中：虚线，与硬条件的实心 chip 区分 */
-.explain-facet {
-  padding: 1px 5px;
-  border: 1px dashed var(--line-2);
-  border-radius: 3px;
-  color: var(--ink-3);
-}
-
-.explain-warn {
-  color: var(--seal);
 }
 
 .d-source-badge {

@@ -1,61 +1,18 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 
-import { ExplainBar } from "./ExplainBar";
-import {
-  hitSource,
-  hitSourceLabel,
-  hitSourceSentence,
-  stripChip,
-  type SearchHit,
-} from "../../lib/searchTypes";
+import { stripChip, type SearchHit } from "../../lib/searchTypes";
 import { QueryChips } from "./QueryChips";
 import { ResultGrid } from "./ResultGrid";
 
 const baseExplanation = {
   filters: [],
-  facets: [],
   terms: [],
   semantic: false,
+  semanticScore: null,
+  semanticRank: null,
+  ftsRank: null,
+  snippet: null,
 };
-
-test("explains hard filters, soft facets and literal hits separately", () => {
-  const { rerender } = render(<ExplainBar explanation={baseExplanation} />);
-  expect(screen.getByText("仅满足筛选条件")).toBeInTheDocument();
-
-  rerender(
-    <ExplainBar
-      explanation={{ ...baseExplanation, terms: ["发票"] }}
-    />,
-  );
-  expect(screen.getByText("命中文字：发票")).toBeInTheDocument();
-
-  // 软命中单独一行，且不混进 filters
-  rerender(
-    <ExplainBar explanation={{ ...baseExplanation, facets: ["主色 红"] }} />,
-  );
-  expect(screen.getByText("参考条件命中：主色 红")).toBeInTheDocument();
-  expect(screen.getByText("主色 红")).toBeInTheDocument();
-  expect(screen.getByRole("note")).toHaveClass("is-facet");
-
-  rerender(
-    <ExplainBar
-      explanation={{ ...baseExplanation, semantic: true, filters: ["#工作"] }}
-    />,
-  );
-  expect(screen.getByText("按语义相关性匹配")).toBeInTheDocument();
-  expect(screen.getByText("#工作")).toBeInTheDocument();
-});
-
-test("source helpers stay consistent", () => {
-  expect(hitSource(baseExplanation)).toBe("filter");
-  expect(hitSource({ ...baseExplanation, terms: ["a"] })).toBe("fts");
-  expect(hitSource({ ...baseExplanation, facets: ["主色 红"] })).toBe("facet");
-  expect(hitSource({ ...baseExplanation, semantic: true, terms: ["a"] })).toBe("semantic");
-  expect(hitSourceLabel("semantic")).toBe("语义命中");
-  expect(hitSourceLabel("facet")).toBe("软命中");
-  expect(hitSourceSentence("fts", ["发票", "金额"])).toContain("发票、金额");
-  expect(hitSourceSentence("facet", [], ["类型 图片"])).toContain("类型 图片");
-});
 
 test("renders only removable chips and removes the chosen condition", () => {
   const removed: string[] = [];
@@ -71,15 +28,13 @@ test("renders only removable chips and removes the chosen condition", () => {
         tags: ["工作"],
         semanticText: "橙色 发票",
         chips: ["来自 chrome", "#工作"],
-        softChips: ["橙色(参考)"],
         facetWords: ["橙色"],
       }}
       onRemove={(chip) => removed.push(chip)}
     />,
   );
   expect(screen.getByText("#工作")).toBeInTheDocument();
-  // 软命中不做成标签：只加分不排除，没有可「取消」的东西
-  expect(screen.queryByText("橙色(参考)")).not.toBeInTheDocument();
+  expect(screen.queryByText("橙色")).not.toBeInTheDocument();
   expect(screen.queryByText("仅文字")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "移除条件 #工作" }));
   expect(removed).toEqual(["#工作"]);
@@ -98,7 +53,6 @@ test("time condition renders as a fixed hint without a remove button", () => {
         tags: [],
         semanticText: "",
         chips: [],
-        softChips: [],
         facetWords: [],
       }}
       onRemove={() => {
@@ -135,12 +89,20 @@ const hit = (overrides: Partial<SearchHit> = {}): SearchHit => ({
     primaryColor: "orange",
   },
   score: 0.5,
-  explanation: { ...baseExplanation, terms: ["发票"] },
+  explanation: {
+    ...baseExplanation,
+    terms: ["发票"],
+    semantic: true,
+    semanticScore: 0.84,
+    semanticRank: 1,
+    ftsRank: 2,
+    snippet: "财务报销«发票»明细",
+  },
   ...overrides,
 });
 
-test("result grid renders hits, badge and explanation", () => {
-  render(
+test("result grid renders clean cards without white-box badges or explain bars", () => {
+  const { container } = render(
     <ResultGrid
       hits={[hit()]}
       status="ready"
@@ -152,9 +114,14 @@ test("result grid renders hits, badge and explanation", () => {
     />,
   );
   expect(screen.getByText("发票页面")).toBeInTheDocument();
-  expect(screen.getByText("字面命中")).toBeInTheDocument();
   expect(screen.getByText("命中 1 项")).toBeInTheDocument();
-  expect(screen.queryByText("不是这个")).not.toBeInTheDocument();
+  // 白盒检索结果仅在详情页展示，卡片上绝不渲染命中徽标、摘要或外挂 ExplainBar。
+  expect(screen.queryByText("字面命中")).not.toBeInTheDocument();
+  expect(screen.queryByText("语义命中")).not.toBeInTheDocument();
+  expect(screen.queryByText(/84%/)).not.toBeInTheDocument();
+  expect(container.querySelector(".explain-bar")).toBeNull();
+  expect(container.querySelector(".card-hit")).toBeNull();
+  expect(container.querySelector(".card-summary")).toBeNull();
 });
 
 test("result grid gives the card a loadable thumbnail url", () => {

@@ -75,11 +75,20 @@ test("copies the original from the card without opening the detail", async () =>
   expect(onOpen).not.toHaveBeenCalled();
 });
 
-test("shows source metadata and placeholder without thumb", () => {
-  render(<ItemCard item={base} />);
+test("shows source metadata in thumbnail overlay and keeps title + time in single card-body row", () => {
+  const { container } = render(<ItemCard item={base} />);
   expect(screen.getByText("chrome.exe")).toBeInTheDocument();
   expect(screen.getByText("Test")).toBeInTheDocument();
   expect(screen.queryByRole("img")).not.toBeInTheDocument();
+
+  const body = container.querySelector(".card-body");
+  expect(body?.children).toHaveLength(2);
+  expect(body?.querySelector(".card-title")).toHaveTextContent("Test");
+  expect(body?.querySelector(".card-time")).not.toBeNull();
+  expect(container.querySelector(".card-thumb-meta")).toHaveTextContent("chrome.exe");
+  expect(container.querySelector(".card-meta")).toBeNull();
+  expect(container.querySelector(".card-hit")).toBeNull();
+  expect(container.querySelector(".card-summary")).toBeNull();
 });
 
 test("renders the text body in the thumb area instead of the type label", () => {

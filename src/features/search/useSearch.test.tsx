@@ -44,7 +44,6 @@ function response(raw: string, ids: string[]): SearchResponse {
       tags: [],
       semanticText: raw,
       chips: [],
-      softChips: [],
       facetWords: [],
     },
     semanticUsed: true,
@@ -69,7 +68,6 @@ function response(raw: string, ids: string[]): SearchResponse {
       score: 1,
       explanation: {
         filters: [],
-        facets: [],
         terms: [raw],
         semantic: false,
       },

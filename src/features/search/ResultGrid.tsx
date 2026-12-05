@@ -1,6 +1,5 @@
 import { ItemCard, type ItemCardData } from "../library/ItemCard";
 import type { SearchHit } from "../../lib/searchTypes";
-import { ExplainBar } from "./ExplainBar";
 import { hitToCardData } from "./hitToCard";
 
 type Props = {
@@ -18,7 +17,10 @@ type Props = {
   onToggleSelect?: (item: ItemCardData, shift: boolean) => void;
 };
 
-/** 检索结果网格：空结果/失败/降级各有一句明确的说明，不留白屏。 */
+/**
+ * 检索结果网格：与普通浏览态共享完全一致的极简卡片排版（不在卡片展示白盒命中结果，
+ * 完整双路命中解释统一在右侧详情页查看）。
+ */
 export function ResultGrid({
   hits,
   status,
@@ -44,7 +46,7 @@ export function ResultGrid({
       <div className="search-empty" role="status">
         <p>没有符合条件的素材。</p>
         <p className="hint">
-          试着去掉一个条件（比如颜色或时间），或者换一个更短的说法。
+          试着去掉一个条件（比如标签或时间），或者换一个更短的说法。
           {!semanticReady && " 语义检索当前不可用，只按字面与条件匹配。"}
         </p>
       </div>
@@ -58,11 +60,11 @@ export function ResultGrid({
           语义检索未就绪：结果只来自字面与条件匹配。
         </p>
       )}
-      <div className="grid" aria-label="检索结果">
+      <ul className="grid" aria-label="检索结果">
         {hits.map((hit) => {
           const card = hitToCardData(hit);
           return (
-            <div key={hit.item.id} className="search-result">
+            <li key={hit.item.id} className="grid-cell">
               <ItemCard
                 item={card}
                 onOpen={onOpen}
@@ -74,11 +76,10 @@ export function ResultGrid({
                 selectionMode={selectionMode}
                 onToggleSelect={onToggleSelect}
               />
-              <ExplainBar explanation={hit.explanation} semanticReady={semanticReady} />
-            </div>
+            </li>
           );
         })}
-      </div>
+      </ul>
       <p className="search-total">
         命中 {total} 项{hits.length < total ? `（显示前 ${hits.length} 项）` : ""}
       </p>

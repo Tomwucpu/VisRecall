@@ -27,13 +27,9 @@ export type ItemCardData = {
   thumbUrl: string | null;
   /**
    * hue-dot 的取色令牌（如 `var(--hue-ochre)`）。
-   * 阶段 03 由 `item.primaryColor` 经 `hueForColor` 映射；缺省落到 `--hue-ash` 中性灰。
+   * 由 `item.primaryColor` 经 `hueForColor` 映射；缺省落到 `--hue-ash` 中性灰。
    */
   hue?: string | null;
-  /** 检索命中来源的中文标签（`字面命中`/`语义命中`/`条件命中`）；非搜索态为空。 */
-  hit?: string | null;
-  /** 命中词或摘要首行（搜索态显示，列表态为空）。 */
-  summary?: string | null;
   /**
    * 没有缩略图时的文本预览（文本原文 / 链接 URL 的前 160 字符）。
    * 由后端列表接口填充；图片素材与读不到原文时为 `null`，回退到类型占位。
@@ -223,34 +219,25 @@ function ItemCardImpl({
             </svg>
           </button>
         )}
-      </div>
-
-      <div className="card-body">
-        {item.hit !== undefined && item.hit !== null && (
-          <span className={`card-hit hit-${item.hit}`} data-hit={item.hit}>
-            {item.hit}
-          </span>
-        )}
-        <h3 className="card-title">{title}</h3>
-        {item.summary !== undefined && item.summary !== null && item.summary.length > 0 && (
-          <p className="card-summary" title={item.summary}>
-            {item.summary}
-          </p>
-        )}
-        <div className="card-meta">
-          <i className="hue-dot" style={hueStyle} />
+        <div className="card-thumb-meta">
+          <i className="hue-dot" style={hueStyle} aria-hidden="true" />
           <span className="card-kind">{kind}</span>
           {item.sourceApp !== null && (
             <>
-              <span className="dot" />
+              <span className="dot" aria-hidden="true" />
               <span className="card-source">{item.sourceApp}</span>
             </>
           )}
-          <span className="dot" />
-          <time className="card-time" dateTime={isoTime} title={formatAbsoluteTime(item.capturedAt)}>
-            {timeText}
-          </time>
         </div>
+      </div>
+
+      <div className="card-body">
+        <h3 className="card-title" title={title}>
+          {title}
+        </h3>
+        <time className="card-time" dateTime={isoTime} title={formatAbsoluteTime(item.capturedAt)}>
+          {timeText}
+        </time>
       </div>
     </article>
   );

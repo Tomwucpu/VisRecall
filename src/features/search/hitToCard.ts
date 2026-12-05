@@ -1,6 +1,5 @@
 import type { ItemCardData } from "../library/ItemCard";
 import type { SearchHit } from "../../lib/searchTypes";
-import { hitSource, hitSourceLabel } from "../../lib/searchTypes";
 import { toThumbSrc } from "../../lib/format";
 import { hueForColor } from "../../lib/hue";
 
@@ -8,11 +7,9 @@ import { hueForColor } from "../../lib/hue";
  * 检索命中 → 卡片数据。
  *
  * 单独成文件：`ResultGrid` 与 `App`（详情/多选）都要把命中转成卡片；
- * 放在组件文件里会触发 Fast Refresh 的「非组件导出」告警。
+ * 卡片不再展示白盒索引结果（仅在右侧详情页呈现），因此直接输出标准 `ItemCardData`。
  */
-export function hitToCardData(
-  hit: SearchHit,
-): ItemCardData & { hit: string; summary: string | null } {
+export function hitToCardData(hit: SearchHit): ItemCardData {
   const item = hit.item;
   return {
     id: item.id,
@@ -28,9 +25,5 @@ export function hitToCardData(
     hue: hueForColor(item.primaryColor),
     preview: item.preview ?? null,
     referenceStatus: item.referenceStatus ?? null,
-    hit: hitSourceLabel(hitSource(hit.explanation)),
-    // 摘要首行：解释里没有摘要字段，详情面板才展示完整摘要；
-    // 列表只显示「命中词」，避免把 200 字摘要塞进卡片。
-    summary: hit.explanation.terms.length > 0 ? hit.explanation.terms.join(" · ") : null,
   };
 }
