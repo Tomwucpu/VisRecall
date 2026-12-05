@@ -28,24 +28,24 @@ test("types into the search box and reports each value", () => {
   expect(seen).toEqual(["发票"]);
 });
 
-test("clears with the clear button and with Escape", () => {
+test("clears with Escape and does not render redundant text clear button", () => {
   render(<Harness />);
   const input = screen.getByLabelText("搜索素材");
   fireEvent.change(input, { target: { value: "橙色 漏斗图" } });
-  fireEvent.click(screen.getByLabelText("清空搜索"));
-  expect(input).toHaveValue("");
+  expect(screen.queryByRole("button", { name: "清空搜索" })).not.toBeInTheDocument();
+  expect(screen.queryByText("清空")).not.toBeInTheDocument();
 
-  fireEvent.change(input, { target: { value: "发票" } });
   fireEvent.keyDown(input, { key: "Escape" });
   expect(input).toHaveValue("");
 });
 
-test("focuses on Ctrl+K and shows the degraded hint when semantics is off", () => {
+test("does not bind Ctrl+K and shows the degraded hint when semantics is off", () => {
   render(<Harness />);
   const input = screen.getByLabelText("搜索素材");
   expect(input).not.toHaveFocus();
+  expect(screen.queryByText("Ctrl K")).not.toBeInTheDocument();
   fireEvent.keyDown(window, { key: "k", ctrlKey: true });
-  expect(input).toHaveFocus();
+  expect(input).not.toHaveFocus();
   expect(screen.getByText("语义未就绪")).toBeInTheDocument();
 });
 

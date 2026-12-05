@@ -99,7 +99,7 @@ export function Sidebar({
             type="button"
             className="side-toggle"
             onClick={onToggle}
-            title={collapsed ? "展开侧栏  B" : "折叠侧栏  B"}
+            title={collapsed ? "展开侧栏" : "折叠侧栏"}
             aria-label={collapsed ? "展开侧栏" : "折叠侧栏"}
             aria-expanded={!collapsed}
           >

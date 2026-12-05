@@ -1,5 +1,3 @@
-import { useEffect, useRef } from "react";
-
 type Props = {
   value: string;
   onChange: (value: string) => void;
@@ -13,10 +11,10 @@ type Props = {
 };
 
 /**
- * 搜索输入框：Ctrl/Cmd + K 聚焦、Esc 清空、输入即搜（防抖在 `useSearch` 里）。
+ * 搜索输入框：Esc 清空、输入即搜（防抖在 `useSearch` 里）。
  *
  * 键盘处理刻意不冒泡到全局：`App` 的全局快捷键遇到输入框会直接返回，
- * 所以这里自己处理 Esc/Ctrl+K，避免两处抢按键。
+ * 所以这里自己处理 Esc，避免两处抢按键。
  */
 export function SearchBar({
   value,
@@ -26,20 +24,6 @@ export function SearchBar({
   tookMs = null,
   placeholder = "搜索素材...",
 }: Props) {
-  const inputRef = useRef<HTMLInputElement | null>(null);
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && (event.key === "k" || event.key === "K")) {
-        event.preventDefault();
-        inputRef.current?.focus();
-        inputRef.current?.select();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
-
   return (
     <div className="search-bar">
       <span className="search-icon" aria-hidden="true">
@@ -58,7 +42,6 @@ export function SearchBar({
         </svg>
       </span>
       <input
-        ref={inputRef}
         type="search"
         className="search-input"
         value={value}
@@ -74,19 +57,6 @@ export function SearchBar({
           }
         }}
       />
-      {value.length > 0 && (
-        <button
-          type="button"
-          className="mini-btn search-clear"
-          aria-label="清空搜索"
-          onClick={() => {
-            onChange("");
-            inputRef.current?.focus();
-          }}
-        >
-          清空
-        </button>
-      )}
       {value.trim().length > 0 && !busy && tookMs !== null && Number.isFinite(tookMs) && (
         <span
           className="search-took"
@@ -99,9 +69,6 @@ export function SearchBar({
           {Math.round(tookMs)} ms
         </span>
       )}
-      <kbd className="search-kbd" aria-hidden="true">
-        Ctrl K
-      </kbd>
       {busy && <span className="search-progress" role="progressbar" aria-label="正在检索" />}
       {!semanticReady && (
         <span className="search-degraded" role="status" title="语义检索未就绪，当前为字面 + 条件检索">

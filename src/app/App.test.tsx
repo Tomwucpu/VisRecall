@@ -235,35 +235,18 @@ test("keeps the add entry beside search in the normal library", async () => {
   expect(screen.getByRole("searchbox", { name: "搜索素材" })).toBeInTheDocument();
 });
 
-test("toggles the sidebar with B and the theme with T", async () => {
+test("does not toggle the sidebar with B or the theme with T", async () => {
   const { container } = renderApp();
   await screen.findAllByText("本地索引已就绪");
 
   const sidebar = container.querySelector(".sidebar");
   expect(sidebar).not.toHaveClass("collapsed");
   fireEvent.keyDown(window, { key: "b" });
-  expect(sidebar).toHaveClass("collapsed");
+  expect(sidebar).not.toHaveClass("collapsed");
 
   const before = document.documentElement.dataset.theme;
   fireEvent.keyDown(window, { key: "t" });
-  expect(document.documentElement.dataset.theme).not.toBe(before);
-});
-
-test("does not steal T or B while typing in the note field", async () => {
-  renderApp();
-
-  const card = await screen.findByRole("button", { name: /第一条素材/ });
-  fireEvent.click(card);
-  const note = await screen.findByLabelText("备注");
-
-  const before = document.documentElement.dataset.theme;
-  fireEvent.keyDown(note, { key: "t" });
   expect(document.documentElement.dataset.theme).toBe(before);
-
-  const sidebar = document.querySelector(".sidebar");
-  expect(sidebar).not.toHaveClass("collapsed");
-  fireEvent.keyDown(note, { key: "b" });
-  expect(sidebar).not.toHaveClass("collapsed");
 });
 
 test("opens settings from the title bar", async () => {

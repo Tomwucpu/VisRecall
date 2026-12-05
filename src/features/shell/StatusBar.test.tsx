@@ -11,16 +11,14 @@ vi.mock("../../lib/bindings", () => ({ commands }));
 
 afterEach(() => vi.clearAllMocks());
 
-test("shows the version and only the shortcuts that actually work", () => {
+test("shows the version without removed shortcut hints", () => {
   render(<StatusBar status="本地索引已就绪" version="0.1.0" />);
 
   expect(screen.getByText("本地索引已就绪")).toBeInTheDocument();
   expect(screen.getByText("v0.1.0")).toBeInTheDocument();
-  expect(screen.getByText("T")).toBeInTheDocument();
-  expect(screen.getByText("B")).toBeInTheDocument();
 
-  // Ctrl K 属阶段 03，↑↓ / Enter 未实现：状态栏不能提示按了没反应的键。
-  for (const hint of ["Enter", "Ctrl", "↑"]) {
+  // ↑↓ / Enter 未实现、Ctrl K / B / T 已移除：状态栏不能提示按了没反应的键。
+  for (const hint of ["Enter", "Ctrl", "Ctrl K", "B", "T", "↑"]) {
     expect(screen.queryByText(hint)).not.toBeInTheDocument();
   }
 });

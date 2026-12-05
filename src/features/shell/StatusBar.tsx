@@ -72,15 +72,6 @@ export function StatusBar({ status, version, pipeline, onOpenImports }: Props) {
           </span>
         )}
         {version !== null && <span>v{version}</span>}
-        <span>
-          <kbd>Ctrl K</kbd> 搜索
-        </span>
-        <span>
-          <kbd>B</kbd> 侧栏
-        </span>
-        <span>
-          <kbd>T</kbd> 主题
-        </span>
       </div>
     </footer>
   );

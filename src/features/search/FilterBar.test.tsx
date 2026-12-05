@@ -8,9 +8,11 @@ import { useItemFilters } from "./useItemFilters";
 function Harness({
   tagOptions = ["工作", "财务", "品牌视觉"],
   withChrome = false,
+  defaultExpanded,
 }: {
   tagOptions?: string[];
   withChrome?: boolean;
+  defaultExpanded?: boolean;
 }) {
   const controller = useItemFilters();
   const [sort, setSort] = useState<SortOption>("latest");
@@ -21,13 +23,16 @@ function Harness({
       <FilterBar
         controller={controller}
         tagOptions={tagOptions}
-        title={withChrome ? "全部素材" : undefined}
         countLabel={withChrome ? "24 项" : undefined}
         sort={withChrome ? sort : undefined}
         onSortChange={withChrome ? setSort : undefined}
         selectionMode={withChrome ? selectionMode : undefined}
         onToggleSelectionMode={withChrome ? () => setSelectionMode((v) => !v) : undefined}
+        defaultExpanded={defaultExpanded}
       />
+      <button type="button" onClick={() => controller.toggleTag("工作")}>
+        外部勾选：工作
+      </button>
       <output data-testid="chips">
         {controller.chips.map((chip) => `${chip.category}:${chip.label}`).join("|")}
       </output>
@@ -39,8 +44,46 @@ function Harness({
   );
 }
 
+test("defaults to collapsed, toggles filter row via 筛选 button, and keeps active chips visible when collapsed", () => {
+  render(<Harness withChrome />);
+
+  const toggleBtn = screen.getByRole("button", { name: /^筛选/ });
+  expect(toggleBtn).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getByText("24 项")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^类型/ })).not.toBeInTheDocument();
+
+  // 折叠态下从外部（如侧栏）勾选标签：保持折叠，但按钮高亮并显示条件数角标，底部已选条件条可见。
+  fireEvent.click(screen.getByRole("button", { name: "外部勾选：工作" }));
+  expect(toggleBtn).toHaveAttribute("aria-expanded", "false");
+  expect(toggleBtn).toHaveClass("is-active");
+  expect(toggleBtn).toHaveTextContent("1");
+  expect(screen.queryByRole("button", { name: /^类型/ })).not.toBeInTheDocument();
+  expect(screen.getByText("已筛选：")).toBeInTheDocument();
+
+  // 点击「筛选」展开四维筛选区，打开类型下拉并勾选「图片」。
+  fireEvent.click(toggleBtn);
+  expect(toggleBtn).toHaveAttribute("aria-expanded", "true");
+  fireEvent.click(screen.getByRole("button", { name: /^类型/ }));
+  expect(screen.getByRole("dialog", { name: "类型筛选" })).toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText("图片"));
+  expect(toggleBtn).toHaveTextContent("2");
+
+  // 再次点击「筛选」折叠：自动关闭打开的下拉并隐藏四维筛选区，但保留底部已选条件条可直接操作。
+  fireEvent.click(toggleBtn);
+  expect(toggleBtn).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByRole("dialog", { name: "类型筛选" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^类型/ })).not.toBeInTheDocument();
+  expect(screen.getByText("已筛选：")).toBeInTheDocument();
+
+  // 折叠态下直接重置筛选，角标与条件条同步消失。
+  fireEvent.click(screen.getByRole("button", { name: "重置筛选" }));
+  expect(toggleBtn).not.toHaveClass("is-active");
+  expect(toggleBtn).toHaveTextContent("筛选");
+  expect(screen.queryByText("已筛选：")).not.toBeInTheDocument();
+});
+
 test("kind pill toggles a value, shows count badge, and clears via header button", () => {
-  render(<Harness />);
+  render(<Harness defaultExpanded />);
 
   const trigger = screen.getByRole("button", { name: /^类型/ });
   fireEvent.click(trigger);
@@ -57,7 +100,7 @@ test("kind pill toggles a value, shows count badge, and clears via header button
 });
 
 test("time preset uses draft preview until confirmed and discards on cancel", () => {
-  render(<Harness />);
+  render(<Harness defaultExpanded />);
 
   // 选中近 7 天后点取消：不生效。
   fireEvent.click(screen.getByRole("button", { name: /时间/ }));
@@ -79,7 +122,7 @@ test("time preset uses draft preview until confirmed and discards on cancel", ()
 });
 
 test("time panel supports calendar date selection, time input, and follow-now toggle", () => {
-  render(<Harness />);
+  render(<Harness defaultExpanded />);
 
   fireEvent.click(screen.getByRole("button", { name: /时间/ }));
   const dialog = screen.getByRole("dialog", { name: "时间筛选" });
@@ -101,7 +144,7 @@ test("time panel supports calendar date selection, time input, and follow-now to
 });
 
 test("tag panel supports live search, multi-select, count info, and clear selected", () => {
-  render(<Harness />);
+  render(<Harness defaultExpanded />);
 
   fireEvent.click(screen.getByRole("button", { name: /标签/ }));
   const dialog = screen.getByRole("dialog", { name: "标签筛选" });
@@ -130,7 +173,7 @@ test("tag panel supports live search, multi-select, count info, and clear select
 });
 
 test("Escape closes the panel and returns focus to the trigger button", () => {
-  render(<Harness />);
+  render(<Harness defaultExpanded />);
 
   const pill = screen.getByRole("button", { name: /状态/ });
   fireEvent.click(pill);
@@ -142,16 +185,16 @@ test("Escape closes the panel and returns focus to the trigger button", () => {
 });
 
 test("empty tag list shows a placeholder instead of an empty panel", () => {
-  render(<Harness tagOptions={[]} />);
+  render(<Harness tagOptions={[]} defaultExpanded />);
 
   fireEvent.click(screen.getByRole("button", { name: /标签/ }));
   expect(screen.getByText("还没有标签")).toBeInTheDocument();
 });
 
 test("active bar removes single chip and resets all filters, and chrome supports sort & select mode", () => {
-  render(<Harness withChrome />);
+  render(<Harness withChrome defaultExpanded />);
 
-  expect(screen.getByRole("heading", { name: "全部素材" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /^筛选/ })).toBeInTheDocument();
   expect(screen.getByText("24 项")).toBeInTheDocument();
 
   // 选择排序方式

@@ -6,7 +6,6 @@ import { queryKeys } from "../lib/queryClient";
 import { removeItemsEverywhere } from "../lib/itemCache";
 import { describeError } from "../lib/errors";
 import { pushToast } from "../lib/toast";
-import { toggleTheme } from "../lib/theme";
 import { subscribeAppEvents } from "../lib/events";
 import { subscribeNotifications } from "../lib/notifications";
 import { ToastViewport } from "../features/shell/ToastViewport";
@@ -295,7 +294,7 @@ export default function App() {
     }
   }, [visibleCards, selectedId, viewLoading]);
 
-  // 全局键盘：Esc 退出选择/收起详情、T 切主题、B 折叠侧栏；Ctrl+A 仅在多选模式下全选。
+  // 全局键盘：Esc 退出选择/收起详情；Ctrl+A 仅在多选模式下全选。
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
@@ -340,17 +339,6 @@ export default function App() {
         }
         closeDetail();
         return;
-      }
-
-      if (typing) {
-        return;
-      }
-      if (event.key === "t" || event.key === "T") {
-        toggleTheme();
-        return;
-      }
-      if (event.key === "b" || event.key === "B") {
-        setSidebarCollapsed((value) => !value);
       }
     };
 
@@ -591,7 +579,6 @@ export default function App() {
             <FilterBar
               controller={filters}
               tagOptions={tagOptions}
-              title={searching ? "检索结果" : filters.active ? "筛选结果" : "全部素材"}
               countLabel={
                 searching
                   ? search.status === "ready"

@@ -113,6 +113,27 @@ export function ChevronDownIcon({ open = false }: { open?: boolean }) {
   );
 }
 
+export function FilterIcon() {
+  return (
+    <svg
+      className="fb-toggle-icon"
+      width="13"
+      height="13"
+      fill="none"
+      viewBox="0 0 24 24"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      aria-hidden="true"
+    >
+      <path
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        d="M3 5h18l-7 8v5l-4 2v-7L3 5z"
+      />
+    </svg>
+  );
+}
+
 export function SortIcon() {
   return (
     <svg

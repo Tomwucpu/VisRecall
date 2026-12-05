@@ -42,7 +42,7 @@ export function TitleBar({ onOpenSettings }: Props) {
           type="button"
           className="icon-btn"
           onClick={toggle}
-          title="切换主题  T"
+          title="切换主题"
           aria-label="切换主题"
         >
           {theme === "dark" ? (
