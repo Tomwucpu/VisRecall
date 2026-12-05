@@ -17,7 +17,7 @@ type Props = {
   onSave: () => void;
 };
 
-/** 原型 `.custom-model`：新建 / 修改模型的表单，协议下拉为真实菜单。 */
+/** 新建 / 修改模型的表单，协议下拉为真实菜单。 */
 export function ModelForm({
   mode,
   draft,
@@ -55,7 +55,7 @@ export function ModelForm({
   return (
     <section className="custom-model show" aria-label={mode === "new" ? "新建模型" : "修改模型"}>
       <div className="cm-head">
-        <span className="label">{mode === "new" ? "新建模型" : "修改模型"}</span>
+        <span className="cm-title">{mode === "new" ? "新建模型" : "修改模型"}</span>
         <button type="button" className="mini-btn" onClick={onCancel}>
           收起
         </button>
@@ -67,7 +67,7 @@ export function ModelForm({
           <input
             className="field"
             aria-label="显示名称"
-            placeholder="我的视觉模型"
+            placeholder="例如：我的视觉模型"
             value={draft.name}
             onChange={(event) => onChange({ name: event.target.value })}
           />
@@ -75,9 +75,9 @@ export function ModelForm({
         <label className="cm-field">
           <span>模型 ID</span>
           <input
-            className="field"
+            className="field mono"
             aria-label="模型 ID"
-            placeholder="qwen2.5-vl-72b"
+            placeholder="例如：qwen2.5-vl-72b"
             spellCheck={false}
             value={draft.model}
             onChange={(event) => onChange({ model: event.target.value })}
@@ -86,17 +86,6 @@ export function ModelForm({
       </div>
 
       <div className="cm-grid cm-grid-gap">
-        <label className="cm-field">
-          <span>接口地址 / Base URL</span>
-          <input
-            className="field"
-            aria-label="接口地址 / Base URL"
-            placeholder={protocolBaseUrl(draft.protocol) || "https://your-endpoint/v1"}
-            spellCheck={false}
-            value={draft.baseUrl}
-            onChange={(event) => onChange({ baseUrl: event.target.value })}
-          />
-        </label>
         <div className="cm-field">
           <span>通信协议</span>
           <div className={`proto-wrap${protoOpen ? " open" : ""}`} ref={wrapRef}>
@@ -108,8 +97,16 @@ export function ModelForm({
               onClick={() => setProtoOpen((open) => !open)}
             >
               <span>{protocolLabel(draft.protocol)}</span>
-              <svg className="chev" width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.3">
-                <path d="M2 4l3 3 3-3" strokeLinecap="round" />
+              <svg
+                className="chev"
+                width="10"
+                height="10"
+                viewBox="0 0 10 10"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.4"
+              >
+                <path d="M2 3.5l3 3 3-3" strokeLinecap="round" />
               </svg>
             </button>
             {protoOpen && (
@@ -134,42 +131,39 @@ export function ModelForm({
             )}
           </div>
         </div>
+        <label className="cm-field">
+          <span>接口地址 / Base URL</span>
+          <input
+            className="field mono"
+            aria-label="接口地址 / Base URL"
+            placeholder={protocolBaseUrl(draft.protocol) || "https://your-endpoint/v1"}
+            spellCheck={false}
+            value={draft.baseUrl}
+            onChange={(event) => onChange({ baseUrl: event.target.value })}
+          />
+        </label>
       </div>
 
       {draft.protocol === "rest" && (
         <div className="cm-proto-row">
-          <span className="cm-k">协议标识</span>
-          <input
-            className="field cm-proto-id"
-            aria-label="协议标识"
-            placeholder="如 my-proto/v1"
-            value={draft.protocolId}
-            spellCheck={false}
-            onChange={(event) => onChange({ protocolId: event.target.value })}
-          />
-          <span className="cm-k">按此标识构造请求路径，报文沿用 chat/completions</span>
+          <label className="cm-field cm-proto-field">
+            <span>协议标识</span>
+            <input
+              className="field mono cm-proto-id"
+              aria-label="协议标识"
+              placeholder="如 my-proto/v1"
+              value={draft.protocolId}
+              spellCheck={false}
+              onChange={(event) => onChange({ protocolId: event.target.value })}
+            />
+          </label>
+          <span className="cm-note">按此标识构造请求路径，报文沿用 chat/completions 格式。</span>
         </div>
       )}
 
-      <div className="cm-grid cm-grid-gap">
-        <label className="cm-field">
+      <div className="cm-field cm-grid-gap">
+        <div className="cm-key-label-row">
           <span>API 密钥</span>
-          <input
-            className="field"
-            type="password"
-            aria-label="API 密钥"
-            placeholder={draft.hasApiKey ? "已保存 · 留空不修改" : "留空表示不需要密钥"}
-            autoComplete="off"
-            disabled={draft.clearApiKey}
-            value={draft.apiKey}
-            onChange={(event) => onChange({ apiKey: event.target.value })}
-          />
-        </label>
-        <div className="cm-field">
-          <span>密钥存放</span>
-          <div className="cm-note">
-            仅保存在 Windows 凭据管理器，列表中不会明文显示，也不会写进配置文件。
-          </div>
           {draft.hasApiKey && (
             <button
               type="button"
@@ -179,6 +173,25 @@ export function ModelForm({
               {draft.clearApiKey ? "撤销清除" : "清除已保存密钥"}
             </button>
           )}
+        </div>
+        <input
+          className="field mono"
+          type="password"
+          aria-label="API 密钥"
+          placeholder={
+            draft.clearApiKey
+              ? "保存后将清除已存密钥"
+              : draft.hasApiKey
+                ? "已安全保存 · 留空则保持不变"
+                : "留空表示该接口无需密钥"
+          }
+          autoComplete="off"
+          disabled={draft.clearApiKey}
+          value={draft.apiKey}
+          onChange={(event) => onChange({ apiKey: event.target.value })}
+        />
+        <div className="cm-note">
+          密钥仅加密保存在 Windows 凭据管理器中，界面永不回显，也不会写入普通配置文件。
         </div>
       </div>
 

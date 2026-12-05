@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type MigrationProgress, type SettingsDto, type SettingsPatch } from "../../lib/api";
 import { formatBytes } from "../../lib/format";
@@ -19,12 +19,57 @@ type Props = {
 
 type PaneId = SettingsPaneId;
 
-const PANE_META: Record<PaneId, { title: string; sub: string }> = {
-  general: { title: "通用", sub: "应用启动" },
-  capture: { title: "捕获", sub: "快捷键 · 悬浮球" },
-  sources: { title: "导入目录", sub: "引用 · 同步 · 重新定位" },
-  storage: { title: "存储", sub: "位置 · 容量 · 保留策略" },
-  models: { title: "模型", sub: "自定义模型与协议" },
+const PANE_META: Record<PaneId, { title: string; sub: string; icon: ReactNode }> = {
+  general: {
+    title: "通用",
+    sub: "界面外观与启动行为",
+    icon: (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+        <circle cx="12" cy="12" r="3" />
+        <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z" />
+      </svg>
+    ),
+  },
+  capture: {
+    title: "捕获",
+    sub: "快捷键截屏与桌面悬浮球",
+    icon: (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+        <path d="M4 8V6a2 2 0 012-2h2M16 4h2a2 2 0 012 2v2M20 16v2a2 2 0 01-2 2h-2M8 20H6a2 2 0 01-2-2v-2" strokeLinecap="round" />
+        <rect x="8" y="8" width="8" height="8" rx="1.5" />
+      </svg>
+    ),
+  },
+  sources: {
+    title: "导入目录",
+    sub: "只读关联的本地文件夹",
+    icon: (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+        <path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z" />
+      </svg>
+    ),
+  },
+  storage: {
+    title: "存储",
+    sub: "数据位置、容量上限与清理",
+    icon: (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+        <ellipse cx="12" cy="6" rx="8" ry="3" />
+        <path d="M4 6v6c0 1.66 3.58 3 8 3s8-1.34 8-3V6" />
+        <path d="M4 12v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6" />
+      </svg>
+    ),
+  },
+  models: {
+    title: "模型",
+    sub: "AI 模型接口与云端解析开关",
+    icon: (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+        <path d="M12 3l2.2 5.4L19.6 10.6l-5.4 2.2L12 18.2l-2.2-5.4-5.4-2.2 5.4-2.2L12 3z" strokeLinejoin="round" />
+        <path d="M19 16l.9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16z" strokeLinejoin="round" />
+      </svg>
+    ),
+  },
 };
 
 /** `Ctrl+Shift+S` → `["Ctrl","Shift","S"]`，用于渲染 kbd 芯片。 */
@@ -114,7 +159,7 @@ function comboOf(event: React.KeyboardEvent): string | null {
 }
 
 /**
- * 设置弹窗（T5 + 阶段 02 接线）。
+ * 设置弹窗。
  *
  * 启动方式、快捷键和悬浮球走 `update_settings`，
  * 容量/保留走库内 `settings` 表，清空与孤儿清理是不可恢复操作，确认词判断都在 Rust 侧。
@@ -161,9 +206,6 @@ export function SettingsDialog({ onClose, initialPane = "capture" }: Props) {
     queryFn: () => api.getOrphans(),
     staleTime: 30_000,
   });
-  // 确认词与条数由后端提供（前端不硬编码）：进入存储 pane 就取一次，
-  // 这样折叠区展开时按钮的可用状态已经是正确的，不需要再等一轮请求。
-  // 条数随列表变化（事件会失效该键），因此不设 staleTime，避免显示过期的条数。
   const purgePreview = useQuery({
     queryKey: queryKeys.purgePreview,
     queryFn: () => api.getPurgePreview(),
@@ -186,12 +228,13 @@ export function SettingsDialog({ onClose, initialPane = "capture" }: Props) {
   const libraryPath = settings.data?.libraryPath ?? "—";
   const capacityGb = settings.data?.capacityGb ?? null;
   const retentionDays = settings.data?.retentionDays ?? null;
+  const isCustomRetention =
+    retentionDays !== null && !RETENTION_PRESETS.some((preset) => preset === retentionDays);
 
   const refreshUsage = () => {
     void queryClient.invalidateQueries({ queryKey: queryKeys.usage });
   };
 
-  // 串行提交设置补丁，避免旧响应里的完整配置覆盖刚保存的开关。
   const { mutateAsync: saveSettings } = useMutation({
     scope: { id: "settings" },
     mutationFn: (patch: SettingsPatch) => api.updateSettings(patch),
@@ -213,7 +256,6 @@ export function SettingsDialog({ onClose, initialPane = "capture" }: Props) {
     }
   };
 
-  // 保存期间保留后端已确认的值，也不触发当前窗口的开关动作。
   const changeStartupMode = async (startupMode: SettingsDto["startupMode"]) => {
     setSavingStartupMode(true);
     try {
@@ -277,7 +319,6 @@ export function SettingsDialog({ onClose, initialPane = "capture" }: Props) {
       setCapturing(false);
       pushToast("快捷键已更新");
     } catch (error) {
-      // 解析失败或被占用：保留输入态，把后端的说明原样显示在行内。
       setHotkeyError(errorMessage(error));
     }
   };
@@ -393,6 +434,11 @@ export function SettingsDialog({ onClose, initialPane = "capture" }: Props) {
     usage.data === undefined
       ? "—"
       : `${formatBytes(usage.data.usedBytes)} / ${formatBytes(usage.data.capacityBytes)}`;
+  const usagePct =
+    usage.data && usage.data.capacityBytes > 0
+      ? Math.min(100, Math.max(0, (usage.data.usedBytes / usage.data.capacityBytes) * 100))
+      : 0;
+  const hotkeys = splitHotkey(hotkey);
 
   return (
     <div className="modal" onMouseDown={onClose}>
@@ -412,33 +458,37 @@ export function SettingsDialog({ onClose, initialPane = "capture" }: Props) {
           }
         }}
       >
-        <div className="modal-nav">
-          <span className="label">设置</span>
-          {(Object.keys(PANE_META) as PaneId[]).map((id) => (
-            <button
-              key={id}
-              type="button"
-              className={`mnav${pane === id ? " on" : ""}`}
-              aria-current={pane === id ? "page" : undefined}
-              onClick={() => setPane(id)}
-            >
-              {PANE_META[id].title}
-            </button>
-          ))}
+        <nav className="modal-nav" aria-label="设置分类">
+          <div className="modal-nav-title">设置</div>
+          <div className="modal-nav-list">
+            {(Object.keys(PANE_META) as PaneId[]).map((id) => (
+              <button
+                key={id}
+                type="button"
+                className={`mnav${pane === id ? " on" : ""}`}
+                aria-current={pane === id ? "page" : undefined}
+                onClick={() => setPane(id)}
+              >
+                <span className="mnav-ico">{PANE_META[id].icon}</span>
+                <span>{PANE_META[id].title}</span>
+              </button>
+            ))}
+          </div>
           <div className="grow" />
-          <button type="button" className="mnav" onClick={onClose}>
-            关闭
-          </button>
-        </div>
+          <div className="modal-nav-foot">
+            <kbd>Esc</kbd>
+            <span>关闭设置</span>
+          </div>
+        </nav>
 
         <div className="modal-body">
           <div className="modal-head">
-            <div style={{ display: "flex", alignItems: "baseline" }}>
+            <div className="modal-head-copy">
               <h2 id="settings-title">{PANE_META[pane].title}</h2>
-              <span className="sub">{PANE_META[pane].sub}</span>
+              <p className="modal-head-sub">{PANE_META[pane].sub}</p>
             </div>
             <button type="button" className="icon-btn" aria-label="关闭设置" onClick={onClose}>
-              <svg width="13" height="13" viewBox="0 0 14 14" stroke="currentColor" strokeWidth="1.4">
+              <svg width="13" height="13" viewBox="0 0 14 14" stroke="currentColor" strokeWidth="1.5">
                 <path d="M2 2l10 10M12 2L2 12" />
               </svg>
             </button>
@@ -459,372 +509,402 @@ export function SettingsDialog({ onClose, initialPane = "capture" }: Props) {
               <ImportSourcesPane />
             ) : pane === "capture" ? (
               <div className="pane">
-                <div className="row">
-                  <div>
-                    <div className="row-t">启用截图</div>
-                    <div className="row-d" id={captureHintId}>
-                      开启后可通过快捷键或单击悬浮球截图。
-                    </div>
-                  </div>
-                  <div className="row-r">
-                    <button
-                      type="button"
-                      className={`switch${captureEnabled ? " on" : ""}`}
-                      role="switch"
-                      aria-checked={captureEnabled}
-                      aria-label="启用截图"
-                      aria-describedby={captureHintId}
-                      disabled={settings.data === undefined || savingCapture}
-                      onClick={() => void changeCaptureEnabled()}
-                    >
-                      <i />
-                    </button>
-                  </div>
-                </div>
                 {settings.isError && settings.data === undefined && (
-                  <div className="row">
-                    <div className="row-d" role="alert">无法读取截图设置</div>
+                  <div className="alert" role="alert">
+                    <span>无法读取截图设置，请检查连接后重试。</span>
                     <button type="button" className="mini-btn" onClick={() => void settings.refetch()}>
                       重试
                     </button>
                   </div>
                 )}
 
-                <div className="row">
-                  <div>
-                    <div className="row-t">区域截屏快捷键</div>
-                    <div className="row-d">
-                      {captureEnabled
-                        ? "改完立即生效，组合键被占用时会保留原来的键。"
-                        : "可先保存组合键，启用截图时会检查是否被占用。"}
+                <section className="settings-section" aria-label="快捷截屏">
+                  <h3 className="settings-section-title">快捷截屏</h3>
+                  <div className="settings-card">
+                    <div className="row">
+                      <div className="row-main">
+                        <div className="row-t">启用截图</div>
+                        <div className="row-d" id={captureHintId}>
+                          开启后，可通过全局快捷键或点击悬浮球快速截屏。
+                        </div>
+                      </div>
+                      <div className="row-r">
+                        <button
+                          type="button"
+                          className={`switch${captureEnabled ? " on" : ""}`}
+                          role="switch"
+                          aria-checked={captureEnabled}
+                          aria-label="启用截图"
+                          aria-describedby={captureHintId}
+                          disabled={settings.data === undefined || savingCapture}
+                          onClick={() => void changeCaptureEnabled()}
+                        >
+                          <i />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                  <div className="row-r">
-                    <div className="kbd-set">
-                      {loading ? (
-                        <span className="mono row-d">读取中…</span>
-                      ) : capturing ? (
-                        <span className="mono row-d">按下新的组合键…</span>
-                      ) : (
-                        splitHotkey(hotkey).map((key) => <kbd key={key}>{key}</kbd>)
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      className="mini-btn"
-                      onClick={() => {
-                        setHotkeyError(null);
-                        setCapturing((value) => !value);
-                      }}
-                      onKeyDown={(event) => {
-                        if (!capturing) {
-                          return;
-                        }
-                        const combo = comboOf(event);
-                        if (combo === null) {
-                          return;
-                        }
-                        event.preventDefault();
-                        void submitHotkey(combo);
-                      }}
-                      autoFocus={capturing}
-                    >
-                      {capturing ? "取消" : "修改"}
-                    </button>
-                  </div>
-                </div>
-                {hotkeyError !== null && (
-                  <p className="row-d" role="alert" style={{ color: "var(--seal)" }}>
-                    {hotkeyError}
-                  </p>
-                )}
 
-                <div className="row">
-                  <div>
-                    <div className="row-t">悬浮球</div>
-                    <div className="row-d">
-                      始终置顶但不抢输入焦点。尺寸改动立即生效，球会留在工作区内。
+                    <div className="row">
+                      <div className="row-main">
+                        <div className="row-t">区域截屏快捷键</div>
+                        <div className="row-d">
+                          {captureEnabled
+                            ? "点击「修改」后直接按下新组合键；若与其他软件冲突会自动保留原按键。"
+                            : "可提前设置组合键，开启截图功能后立即生效。"}
+                        </div>
+                        {hotkeyError !== null && (
+                          <p className="row-error" role="alert">
+                            {hotkeyError}
+                          </p>
+                        )}
+                      </div>
+                      <div className="row-r">
+                        <div className={`kbd-set${capturing ? " is-capturing" : ""}`}>
+                          {loading ? (
+                            <span className="mono row-meta">读取中…</span>
+                          ) : capturing ? (
+                            <span className="capturing-pill">请按下组合键…</span>
+                          ) : (
+                            hotkeys.map((key) => <kbd key={key}>{key}</kbd>)
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          className="mini-btn"
+                          onClick={() => {
+                            setHotkeyError(null);
+                            setCapturing((value) => !value);
+                          }}
+                          onKeyDown={(event) => {
+                            if (!capturing) {
+                              return;
+                            }
+                            const combo = comboOf(event);
+                            if (combo === null) {
+                              return;
+                            }
+                            event.preventDefault();
+                            void submitHotkey(combo);
+                          }}
+                          autoFocus={capturing}
+                        >
+                          {capturing ? "取消" : "修改"}
+                        </button>
+                      </div>
                     </div>
                   </div>
-                  <div className="row-r">
-                    <div className="ball-size">
-                      <input
-                        type="range"
-                        className="mono-slider"
-                        min={BALL_SIZE_MIN}
-                        max={BALL_SIZE_MAX}
-                        step={1}
-                        value={displayedBallSize}
-                        disabled={ballSize === null}
-                        aria-label="悬浮球直径"
-                        onChange={(event) => commitBallSize(Number(event.target.value))}
-                      />
-                      <span className="ball-size-value">{displayedBallSize}</span>
-                    </div>
-                    <button
-                      type="button"
-                      className={`switch${ballEnabled ? " on" : ""}`}
-                      role="switch"
-                      aria-checked={ballEnabled}
-                      aria-label="悬浮球显示"
-                      onClick={() =>
-                        void patchSettings({ ballEnabled: !ballEnabled }, "切换悬浮球")
-                      }
-                    >
-                      <i />
-                    </button>
-                  </div>
-                </div>
+                </section>
 
-                <div className="row">
-                  <div>
-                    <div className="row-t">贴边收起</div>
-                    <div className="row-d">
-                      拖到屏幕边缘松手后收成细条，鼠标移入时展开。
+                <section className="settings-section" aria-label="桌面悬浮球">
+                  <h3 className="settings-section-title">桌面悬浮球</h3>
+                  <div className="settings-card">
+                    <div className="row">
+                      <div className="row-main">
+                        <div className="row-t">显示悬浮球</div>
+                        <div className="row-d">在桌面保留轻巧的快捷入口，单击即可发起区域截屏。</div>
+                      </div>
+                      <div className="row-r">
+                        <button
+                          type="button"
+                          className={`switch${ballEnabled ? " on" : ""}`}
+                          role="switch"
+                          aria-checked={ballEnabled}
+                          aria-label="悬浮球显示"
+                          onClick={() =>
+                            void patchSettings({ ballEnabled: !ballEnabled }, "切换悬浮球")
+                          }
+                        >
+                          <i />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="row">
+                      <div className="row-main">
+                        <div className="row-t">悬浮球大小</div>
+                        <div className="row-d">拖动右侧滑块即可实时调整直径（50–150 像素）。</div>
+                      </div>
+                      <div className="row-r">
+                        <div className="ball-size">
+                          <input
+                            type="range"
+                            className="mono-slider"
+                            min={BALL_SIZE_MIN}
+                            max={BALL_SIZE_MAX}
+                            step={1}
+                            value={displayedBallSize}
+                            disabled={ballSize === null}
+                            aria-label="悬浮球直径"
+                            onChange={(event) => commitBallSize(Number(event.target.value))}
+                          />
+                          <span className="ball-size-value">{displayedBallSize} px</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="row">
+                      <div className="row-main">
+                        <div className="row-t">贴边自动收起</div>
+                        <div className="row-d">拖到屏幕边缘松手后收成细条，鼠标靠近时自动展开。</div>
+                      </div>
+                      <div className="row-r">
+                        <button
+                          type="button"
+                          className={`switch${edgeHide ? " on" : ""}`}
+                          role="switch"
+                          aria-checked={edgeHide}
+                          aria-label="贴边收起"
+                          onClick={() =>
+                            void patchSettings({ ballEdgeHide: !edgeHide }, "切换贴边收起")
+                          }
+                        >
+                          <i />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="row">
+                      <div className="row-main">
+                        <div className="row-t">全屏时自动隐藏</div>
+                        <div className="row-d">看视频、演示或运行全屏应用时自动隐藏，退出后恢复。</div>
+                      </div>
+                      <div className="row-r">
+                        <button
+                          type="button"
+                          className={`switch${hideInFullscreen ? " on" : ""}`}
+                          role="switch"
+                          aria-checked={hideInFullscreen}
+                          aria-label="全屏时隐藏"
+                          onClick={() =>
+                            void patchSettings(
+                              { hideInFullscreen: !hideInFullscreen },
+                              "切换全屏隐藏",
+                            )
+                          }
+                        >
+                          <i />
+                        </button>
+                      </div>
                     </div>
                   </div>
-                  <div className="row-r">
-                    <button
-                      type="button"
-                      className={`switch${edgeHide ? " on" : ""}`}
-                      role="switch"
-                      aria-checked={edgeHide}
-                      aria-label="贴边收起"
-                      onClick={() =>
-                        void patchSettings({ ballEdgeHide: !edgeHide }, "切换贴边收起")
-                      }
-                    >
-                      <i />
-                    </button>
-                  </div>
-                </div>
-
-                <div className="row">
-                  <div>
-                    <div className="row-t">全屏时隐藏</div>
-                    <div className="row-d">检测到全屏/演示/独占全屏时自动隐藏，退出后恢复。</div>
-                  </div>
-                  <div className="row-r">
-                    <button
-                      type="button"
-                      className={`switch${hideInFullscreen ? " on" : ""}`}
-                      role="switch"
-                      aria-checked={hideInFullscreen}
-                      aria-label="全屏时隐藏"
-                      onClick={() =>
-                        void patchSettings(
-                          { hideInFullscreen: !hideInFullscreen },
-                          "切换全屏隐藏",
-                        )
-                      }
-                    >
-                      <i />
-                    </button>
-                  </div>
-                </div>
+                </section>
               </div>
             ) : (
               <div className="pane">
-                <p className="pane-desc">
-                  库文件、原图与索引均以明文存储在你可见的普通文件夹中，路径随时可以打开或更换。
-                </p>
-
-                <div className="row">
-                  <div style={{ minWidth: 0 }}>
-                    <div className="row-t">存储位置</div>
-                    <div className="row-d mono" style={{ fontSize: 10 }} title={libraryPath}>
-                      {libraryPath}
-                    </div>
-                  </div>
-                  <div className="row-r">
-                    <button
-                      type="button"
-                      className="mini-btn"
-                      disabled={opening}
-                      onClick={() => void openLibrary()}
-                    >
-                      {opening ? "打开中…" : "打开"}
-                    </button>
-                    <button
-                      type="button"
-                      className="mini-btn"
-                      disabled={migration !== null}
-                      title="复制到新位置并校验；迁移后需要重启应用"
-                      onClick={() => void relocate()}
-                    >
-                      {migration === null ? "更换" : "迁移中…"}
-                    </button>
-                  </div>
-                </div>
-                {migration !== null && (
-                  <p className="row-d" role="status">
-                    迁移中（{migration.phase}）：{migration.done} / {migration.total || "—"}
-                  </p>
-                )}
-
-                <div className="row">
-                  <div>
-                    <div className="row-t">已用空间</div>
-                    <div className="row-d">
-                      含原图、原文、缩略图与数据库文件；{usage.data?.itemCount ?? "—"} 条素材。
-                    </div>
-                  </div>
-                  <div className="row-r">
-                    <span className="mono row-d" style={{ color: "var(--ink-3)" }}>
-                      {usedText}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="row">
-                  <div>
-                    <div className="row-t">空间容量</div>
-                    <div className="row-d">
-                      软配额：达到容量后拒绝新捕获，不会自动删除素材。范围 {CAPACITY_MIN} –{" "}
-                      {CAPACITY_MAX} GB。
-                    </div>
-                  </div>
-                  <div className="row-r">
-                    <input
-                      className="field"
-                      style={{ width: 66, minWidth: 0, textAlign: "center" }}
-                      type="number"
-                      min={CAPACITY_MIN}
-                      max={CAPACITY_MAX}
-                      value={capacityDraft ?? (capacityGb === null ? "" : String(capacityGb))}
-                      aria-label="空间容量（GB）"
-                      onChange={(event) => setCapacityDraft(event.target.value)}
-                      onBlur={() => void submitCapacity()}
-                    />
-                    <span className="mono row-d">GB</span>
-                  </div>
-                </div>
-                {capacityError !== null && (
-                  <p className="row-d" role="alert" style={{ color: "var(--seal)" }}>
-                    {capacityError}
-                  </p>
-                )}
-
-                <div className="row">
-                  <div>
-                    <div className="row-t">保留策略</div>
-                    <div className="row-d">
-                      默认永久保留。选择天数后先显示预估，确认才写入；写入不会立刻删除任何素材。
-                    </div>
-                  </div>
-                  <div className="row-r">
-                    <div className="seg" role="group" aria-label="保留策略">
-                      <button
-                        type="button"
-                        className={retentionDays === null ? "on" : undefined}
-                        aria-pressed={retentionDays === null}
-                        onClick={() => void pickRetention(null)}
-                      >
-                        永久
-                      </button>
-                      {RETENTION_PRESETS.map((days) => (
+                <section className="settings-section" aria-label="数据目录与容量">
+                  <h3 className="settings-section-title">数据目录与空间</h3>
+                  <div className="settings-card">
+                    <div className="row">
+                      <div className="row-main">
+                        <div className="row-t">存储位置</div>
+                        <div className="row-d mono path-value" title={libraryPath}>
+                          {libraryPath}
+                        </div>
+                        {migration !== null && (
+                          <p className="row-d" role="status">
+                            迁移中（{migration.phase}）：{migration.done} / {migration.total || "—"}
+                          </p>
+                        )}
+                      </div>
+                      <div className="row-r">
                         <button
-                          key={days}
                           type="button"
-                          className={retentionDays === days ? "on" : undefined}
-                          aria-pressed={retentionDays === days}
-                          onClick={() => void pickRetention(days)}
+                          className="mini-btn"
+                          disabled={opening}
+                          onClick={() => void openLibrary()}
                         >
-                          {days} 天
+                          {opening ? "打开中…" : "打开"}
                         </button>
-                      ))}
-                      <button
-                        type="button"
-                        className={customOpen ? "on" : undefined}
-                        onClick={() => setCustomOpen((value) => !value)}
-                      >
-                        自定义
-                      </button>
+                        <button
+                          type="button"
+                          className="mini-btn"
+                          disabled={migration !== null}
+                          title="复制到新位置并校验；迁移后需要重启应用"
+                          onClick={() => void relocate()}
+                        >
+                          {migration === null ? "更换" : "迁移中…"}
+                        </button>
+                      </div>
                     </div>
-                    <button type="button" className="mini-btn" onClick={() => void applyRetention()}>
-                      立即清理
-                    </button>
-                  </div>
-                </div>
-                {customOpen && (
-                  <div className="row">
-                    <div>
-                      <div className="row-t">自定义天数</div>
-                      <div className="row-d">1 – 3650 天。</div>
-                    </div>
-                    <div className="row-r">
-                      <input
-                        className="field"
-                        style={{ width: 66, minWidth: 0, textAlign: "center" }}
-                        type="number"
-                        min={1}
-                        max={3650}
-                        value={customDays}
-                        aria-label="自定义保留天数"
-                        onChange={(event) => setCustomDays(event.target.value)}
-                      />
-                      <button
-                        type="button"
-                        className="mini-btn"
-                        onClick={() => {
-                          const days = Number(customDays.trim());
-                          if (!Number.isInteger(days) || days < 1 || days > 3650) {
-                            pushToast("保留天数需为 1–3650 的整数", "error");
-                            return;
-                          }
-                          void pickRetention(days);
-                        }}
-                      >
-                        应用
-                      </button>
-                    </div>
-                  </div>
-                )}
 
-                <div className="row">
-                  <div>
-                    <div className="row-t">孤儿文件</div>
-                    <div className="row-d">
-                      未被任何素材引用的原图/原文；缩略图缺失{" "}
-                      {orphans.data?.missingThumbs ?? "—"} 条（可重建，不提供删除）。
+                    <div className="row">
+                      <div className="row-main">
+                        <div className="usage-head">
+                          <div className="row-t">已用空间</div>
+                          <span className="mono usage-readout">{usedText}</span>
+                        </div>
+                        <div className="usage-meter" aria-hidden="true">
+                          <i style={{ width: `${usagePct}%` }} />
+                        </div>
+                        <div className="row-d">
+                          共收录 {usage.data?.itemCount ?? "—"} 条素材（包含原图、文本、缩略图与索引库）。
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="row">
+                      <div className="row-main">
+                        <div className="row-t">空间容量</div>
+                        <div className="row-d">
+                          达到上限后将暂停新截图，不会自动删图（范围 {CAPACITY_MIN}–{CAPACITY_MAX} GB）。
+                        </div>
+                        {capacityError !== null && (
+                          <p className="row-error" role="alert">
+                            {capacityError}
+                          </p>
+                        )}
+                      </div>
+                      <div className="row-r">
+                        <input
+                          className="field field-compact"
+                          type="number"
+                          min={CAPACITY_MIN}
+                          max={CAPACITY_MAX}
+                          value={capacityDraft ?? (capacityGb === null ? "" : String(capacityGb))}
+                          aria-label="空间容量（GB）"
+                          onChange={(event) => setCapacityDraft(event.target.value)}
+                          onBlur={() => void submitCapacity()}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter") {
+                              event.currentTarget.blur();
+                            }
+                          }}
+                        />
+                        <span className="mono row-unit">GB</span>
+                      </div>
                     </div>
                   </div>
-                  <div className="row-r">
-                    <span className="mono row-d" style={{ color: "var(--ink-3)" }}>
-                      {orphans.data === undefined
-                        ? "—"
-                        : `${orphans.data.files} 个 / ${formatBytes(orphans.data.bytes)}`}
-                    </span>
-                    <button
-                      type="button"
-                      className="mini-btn"
-                      disabled={(orphans.data?.files ?? 0) === 0}
-                      onClick={() => setOrphanConfirm(true)}
-                    >
-                      清理孤儿文件
-                    </button>
-                  </div>
-                </div>
+                </section>
 
-                <p className="row-d">
-                  库目录下的 visrecall.db / visrecall.db-wal / visrecall.db-shm 属于同一个数据库，
-                  请勿单独删除或移动；原图与文本位于 originals/ 与 texts/，可直接用系统工具查看。
-                </p>
+                <section className="settings-section" aria-label="保留与清理">
+                  <h3 className="settings-section-title">保留与清理</h3>
+                  <div className="settings-card">
+                    <div className="row row-stack-controls">
+                      <div className="row-main">
+                        <div className="row-t">保留策略</div>
+                        <div className="row-d">
+                          仅保存清理规则，不会立刻删图；点击「立即清理」才按天数移除旧素材。
+                        </div>
+                      </div>
+                      <div className="row-r row-r-wrap">
+                        <div className="seg" role="group" aria-label="保留策略">
+                          <button
+                            type="button"
+                            className={retentionDays === null ? "on" : undefined}
+                            aria-pressed={retentionDays === null}
+                            onClick={() => void pickRetention(null)}
+                          >
+                            永久
+                          </button>
+                          {RETENTION_PRESETS.map((days) => (
+                            <button
+                              key={days}
+                              type="button"
+                              className={retentionDays === days ? "on" : undefined}
+                              aria-pressed={retentionDays === days}
+                              onClick={() => void pickRetention(days)}
+                            >
+                              {days} 天
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            className={customOpen || isCustomRetention ? "on" : undefined}
+                            onClick={() => setCustomOpen((value) => !value)}
+                          >
+                            {isCustomRetention ? `自定义 (${retentionDays}天)` : "自定义"}
+                          </button>
+                        </div>
+                        <button type="button" className="mini-btn" onClick={() => void applyRetention()}>
+                          立即清理
+                        </button>
+                      </div>
+                    </div>
+
+                    {customOpen && (
+                      <div className="row">
+                        <div className="row-main">
+                          <div className="row-t">自定义保留天数</div>
+                          <div className="row-d">可输入 1 – 3650 天，确认后生效。</div>
+                        </div>
+                        <div className="row-r">
+                          <input
+                            className="field field-compact"
+                            type="number"
+                            min={1}
+                            max={3650}
+                            value={customDays}
+                            aria-label="自定义保留天数"
+                            onChange={(event) => setCustomDays(event.target.value)}
+                          />
+                          <button
+                            type="button"
+                            className="mini-btn"
+                            onClick={() => {
+                              const days = Number(customDays.trim());
+                              if (!Number.isInteger(days) || days < 1 || days > 3650) {
+                                pushToast("保留天数需为 1–3650 的整数", "error");
+                                return;
+                              }
+                              void pickRetention(days);
+                            }}
+                          >
+                            应用
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="row">
+                      <div className="row-main">
+                        <div className="row-t">冗余文件清理</div>
+                        <div className="row-d">
+                          清理已删除素材残留的未引用原图或文本（不影响现有内容）。缺失缩略图{" "}
+                          {orphans.data?.missingThumbs ?? "—"} 条。
+                        </div>
+                      </div>
+                      <div className="row-r">
+                        <span className="mono row-meta">
+                          {orphans.data === undefined
+                            ? "—"
+                            : `${orphans.data.files} 个 / ${formatBytes(orphans.data.bytes)}`}
+                        </span>
+                        <button
+                          type="button"
+                          className="mini-btn"
+                          disabled={(orphans.data?.files ?? 0) === 0}
+                          onClick={() => setOrphanConfirm(true)}
+                        >
+                          清理孤儿文件
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+
+                <div className="settings-callout">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9" />
+                    <path d="M12 11v5M12 8h.01" strokeLinecap="round" />
+                  </svg>
+                  <span>
+                    visrecall.db / visrecall.db-wal / visrecall.db-shm 属于同一个数据库，请勿单独删除或移动；原图与文本位于 originals/ 与 texts/，可直接用系统工具查看。
+                  </span>
+                </div>
 
                 <details
                   className="danger-zone"
                   open={purgeOpen}
                   onToggle={(event) => setPurgeOpen((event.target as HTMLDetailsElement).open)}
                 >
-                  <summary>清空素材库（不可恢复）</summary>
-                  <p className="row-d">
-                    将删除全部 {purgePreview.data?.itemCount ?? "—"} 条素材及其原图、缩略图、标签与任务；
-                    容量与保留策略会保留。
+                  <summary>危险操作：清空素材库（不可恢复）</summary>
+                  <p className="danger-desc">
+                    将永久删除全部 {purgePreview.data?.itemCount ?? "—"} 条素材及其原图、缩略图、标签与解析记录；存储容量与保留策略会保留。
                   </p>
-                  <div className="row-r">
+                  <div className="danger-actions">
                     <input
                       className="field"
-                      placeholder={purgePreview.data?.confirmationWord ?? "删除全部"}
+                      placeholder={`输入「${purgePreview.data?.confirmationWord ?? "删除全部"}」以确认`}
                       aria-label="输入确认词"
                       value={purgeWord}
                       onChange={(event) => setPurgeWord(event.target.value)}

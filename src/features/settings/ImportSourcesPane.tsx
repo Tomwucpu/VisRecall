@@ -16,6 +16,12 @@ const SOURCE_STATUS: Record<string, string> = {
   removed: "已移除",
 };
 
+function statusTone(status: string): string {
+  if (status === "available") return "is-ok";
+  if (status === "offline") return "is-warn";
+  return "is-error";
+}
+
 /** 设置中的引用来源管理；任何操作都不会修改外部原件。 */
 export function ImportSourcesPane() {
   const queryClient = useQueryClient();
@@ -89,41 +95,128 @@ export function ImportSourcesPane() {
 
   return (
     <div className="pane import-sources-pane">
-      <p className="pane-desc">目录以引用方式加入素材库。刷新、重新定位和移除来源都不会修改或删除外部原件。</p>
+      <p className="pane-desc">
+        以下文件夹仅以索引方式关联，刷新、重新定位或移除都不会修改你的原始文件。
+      </p>
+
       {sources.isPending && <p className="row-d">正在读取导入目录…</p>}
-      {sources.isError && <p className="import-error" role="alert">{describeError(sources.error)}</p>}
-      {sources.data?.length === 0 && <div className="import-sources-empty"><strong>还没有导入目录</strong><span>从主窗口“添加”入口选择目录并扫描。</span></div>}
+      {sources.isError && (
+        <p className="import-error" role="alert">
+          {describeError(sources.error)}
+        </p>
+      )}
+      {sources.data?.length === 0 && (
+        <div className="import-sources-empty">
+          <svg
+            width="22"
+            height="22"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            aria-hidden="true"
+          >
+            <path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z" />
+          </svg>
+          <strong>还没有关联任何本地目录</strong>
+          <span>点击主界面顶部「添加」→「目录」，即可把本地文件夹作为素材来源接入。</span>
+        </div>
+      )}
+
       <div className="import-source-list">
         {sources.data?.map((source) => (
           <section className="import-source" key={source.id}>
-            <div className="import-source-heading">
-              <strong title={source.rootPath}>{source.rootPath}</strong>
-              <span>{SOURCE_STATUS[source.status] ?? source.status}</span>
-            </div>
-            <div className="import-source-meta">
-              <span>{source.itemCount} 项素材</span>
-              <span>最后同步：{source.lastScannedAt == null ? "—" : formatAbsoluteTime(source.lastScannedAt)}</span>
+            <div className="import-source-top">
+              <div className="import-source-heading">
+                <svg
+                  className="import-source-ico"
+                  width="15"
+                  height="15"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  aria-hidden="true"
+                >
+                  <path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z" />
+                </svg>
+                <strong title={source.rootPath}>{source.rootPath}</strong>
+                <span className={`source-badge ${statusTone(source.status)}`}>
+                  {SOURCE_STATUS[source.status] ?? source.status}
+                </span>
+              </div>
+              <div className="import-source-meta">
+                <span>{source.itemCount} 项素材</span>
+                <span className="meta-dot" aria-hidden="true">·</span>
+                <span>
+                  上次同步：{source.lastScannedAt == null ? "—" : formatAbsoluteTime(source.lastScannedAt)}
+                </span>
+              </div>
             </div>
             <div className="import-source-actions">
-              <button type="button" className="mini-btn" disabled={busyId !== null} onClick={() => void refresh(source)}>{busyId === source.id ? "处理中…" : "刷新"}</button>
-              <button type="button" className="mini-btn" disabled={busyId !== null} onClick={() => void relocate(source)}>重新定位</button>
-              <button type="button" className="mini-btn danger-text" disabled={busyId !== null} onClick={() => { setRemoveItems(false); setRemoveTarget(source); }}>移除来源</button>
+              <button
+                type="button"
+                className="mini-btn"
+                disabled={busyId !== null}
+                onClick={() => void refresh(source)}
+              >
+                {busyId === source.id ? "处理中…" : "刷新"}
+              </button>
+              <button
+                type="button"
+                className="mini-btn"
+                disabled={busyId !== null}
+                onClick={() => void relocate(source)}
+              >
+                重新定位
+              </button>
+              <button
+                type="button"
+                className="mini-btn danger-text"
+                disabled={busyId !== null}
+                onClick={() => {
+                  setRemoveItems(false);
+                  setRemoveTarget(source);
+                }}
+              >
+                移除来源
+              </button>
             </div>
           </section>
         ))}
       </div>
-      {error !== null && <p className="import-error" role="alert">{error}</p>}
-      {task !== null && <div className="import-source-task"><ImportTaskPanel task={task} onUpdate={setTask} /></div>}
+
+      {error !== null && (
+        <p className="import-error" role="alert">
+          {error}
+        </p>
+      )}
+      {task !== null && (
+        <div className="import-source-task">
+          <ImportTaskPanel task={task} onUpdate={setTask} />
+        </div>
+      )}
       {removeTarget !== null && (
         <ConfirmDialog
           title="移除这个导入目录？"
-          description={removeItems ? "关联素材与索引也会删除；外部原件始终保留，此操作不可恢复。" : "只停用目录同步，已建立的素材索引继续保留；外部原件不会改动。"}
+          description={
+            removeItems
+              ? "关联素材与索引也会删除；外部原件始终保留，此操作不可恢复。"
+              : "只停用目录同步，已建立的素材索引继续保留；外部原件不会改动。"
+          }
           confirmLabel={removeItems ? "删除索引并移除" : "保留索引并移除"}
           danger={removeItems}
           onConfirm={() => void remove()}
           onCancel={() => setRemoveTarget(null)}
         >
-          <label className="import-remove-choice"><input type="checkbox" checked={removeItems} onChange={(event) => setRemoveItems(event.target.checked)} />同时删除 {removeTarget.itemCount} 条关联素材与索引</label>
+          <label className="import-remove-choice">
+            <input
+              type="checkbox"
+              checked={removeItems}
+              onChange={(event) => setRemoveItems(event.target.checked)}
+            />
+            同时删除 {removeTarget.itemCount} 条关联素材与索引
+          </label>
         </ConfirmDialog>
       )}
     </div>

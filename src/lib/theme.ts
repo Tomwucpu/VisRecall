@@ -132,15 +132,17 @@ export function subscribeTheme(listener: () => void): () => void {
   };
 }
 
-/** 订阅当前解析出的主题；供标题栏的主题按钮与图标使用。 */
+/** 订阅当前主题模式与解析结果；供标题栏主题按钮与设置页使用。 */
 export function useTheme(): {
   mode: ThemeMode;
   theme: ResolvedTheme;
+  setMode: (next: ThemeMode) => void;
   toggle: () => void;
 } {
+  const currentMode = useSyncExternalStore(subscribeTheme, getThemeMode, getThemeMode);
   const theme = useSyncExternalStore(subscribeTheme, getResolvedTheme, getResolvedTheme);
   const toggle = useCallback(() => {
     toggleTheme();
   }, []);
-  return { mode, theme, toggle };
+  return { mode: currentMode, theme, setMode: setThemeMode, toggle };
 }

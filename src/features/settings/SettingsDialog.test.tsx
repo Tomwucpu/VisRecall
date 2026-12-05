@@ -156,6 +156,25 @@ test("offers a retry instead of a fake default when startup settings cannot be r
   expect(commands.getSettings).toHaveBeenCalledTimes(2);
 });
 
+test("switches theme mode from the general pane", () => {
+  openStartupSettings();
+
+  const systemBtn = screen.getByRole("button", { name: "跟随系统" });
+  const darkBtn = screen.getByRole("button", { name: "深色" });
+  const lightBtn = screen.getByRole("button", { name: "浅色" });
+
+  fireEvent.click(darkBtn);
+  expect(darkBtn).toHaveAttribute("aria-pressed", "true");
+  expect(document.documentElement.dataset.theme).toBe("dark");
+
+  fireEvent.click(lightBtn);
+  expect(lightBtn).toHaveAttribute("aria-pressed", "true");
+  expect(document.documentElement.dataset.theme).toBe("light");
+
+  fireEvent.click(systemBtn);
+  expect(systemBtn).toHaveAttribute("aria-pressed", "true");
+});
+
 test("reflects the real hotkey and ball configuration read from settings", async () => {
   renderDialog();
 

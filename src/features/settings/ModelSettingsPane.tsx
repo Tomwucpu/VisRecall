@@ -23,7 +23,7 @@ type Editor = { mode: "new" | "edit"; draft: ModelDraft } | null;
 /** 探测结果的三态文案（成功 / 失败 / 未探测）。 */
 function probeText(probe: ProbeOutcomeDto | null, probing: boolean): string {
   if (probing) {
-    return "测试中…";
+    return "正在测试连接…";
   }
   if (probe === null) {
     return "";
@@ -35,7 +35,7 @@ function probeText(probe: ProbeOutcomeDto | null, probing: boolean): string {
 }
 
 /**
- * 「模型」pane：原型式的自定义模型列表 + 新建/修改表单。
+ * 「模型」pane：自定义模型配置与云端解析开关。
  *
  * 密钥纪律：密码框只写不读——后端只回 `hasApiKey`，整表保存成功后由后端视图
  * 重建草稿，界面任何时刻都不回显密钥（包括错误信息与日志）。
@@ -46,13 +46,11 @@ export function ModelSettingsPane() {
     queryKey: queryKeys.modelConfig,
     queryFn: api.getModelConfig,
   });
-  // 与设置弹窗共享同一份缓存：开关状态和设置页其它字段始终一致。
   const settings = useQuery({
     queryKey: queryKeys.settings,
     queryFn: api.getSettings,
   });
 
-  // `null` = 尚未本地编辑；之后以后端返回的整表为准，避免编辑中被重取覆盖。
   const [snapshot, setSnapshot] = useState<ModelSnapshot | null>(null);
   const [editor, setEditor] = useState<Editor>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -64,7 +62,6 @@ export function ModelSettingsPane() {
   const [retryFailedCount, setRetryFailedCount] = useState<number | null>(null);
   const [retryingFailed, setRetryingFailed] = useState(false);
 
-  /** 模型配置保存/切换或连通测试成功后，若库内存在解析失败项则弹窗询问是否立即重试。 */
   const promptRetryFailedIfNeeded = async () => {
     try {
       const count = await api.countFailedItems();
@@ -105,10 +102,8 @@ export function ModelSettingsPane() {
   const view: ModelSnapshot = snapshot ?? fromConfig(config.data);
   const active =
     view.entries.find((entry) => entry.id === view.activeId) ?? view.entries[0] ?? null;
-  // 配置到达前列表本来就是空的，卡片类操作无从触发；只需在写入期间锁住按钮。
   const locked = busy;
 
-  /** 整表提交：新建 / 修改 / 删除 / 选用都走同一条命令，返回后端视图。 */
   const commit = async (
     entries: ModelDraft[],
     activeId: string | null,
@@ -240,16 +235,9 @@ export function ModelSettingsPane() {
   };
 
   const text = probeText(probe, probing);
-  // 读不到设置时按最保守的「关闭」显示：宁可少上传，不可默认上传。
   const cloudImageAi = settings.data?.cloudImageAi ?? false;
   const cloudTextAi = settings.data?.cloudTextAi ?? false;
 
-  /**
-   * 切换「图片/文本上传云端解析」：写库成功后再以重新读取的值为准。
-   *
-   * 不做乐观更新——开关关系到数据出网，界面必须显示真实落盘值；
-   * 失败时提示并保持原状态（重新拉一次设置，避免显示与库不一致）。
-   */
   const toggleCloudImageAi = async () => {
     if (togglingCloudImage) {
       return;
@@ -296,200 +284,212 @@ export function ModelSettingsPane() {
 
   return (
     <div className="pane">
-      <p className="pane-desc">
-        不预置任何厂商模型。每个模型由你定义名称、ID、接口地址、通信协议与密钥。点击卡片即可选用，右侧按钮用于修改或删除。
-        图片与文本是否上传云端，分别由下方开关决定；关闭时只做本地 OCR 与索引。解析、字面检索与嵌入完全本地；密钥只写入 Windows 凭据管理器，界面永不回显。
-      </p>
+      <section className="settings-section" aria-label="模型配置">
+        <div className={`mc-head${editor !== null ? " mc-hidden" : ""}`}>
+          <h3 className="settings-section-title">
+            已配置模型<span className="mc-count mono">({view.entries.length})</span>
+          </h3>
+          <button type="button" className="mini-btn" disabled={locked} onClick={openNew}>
+            + 新建模型
+          </button>
+        </div>
 
-      <div className={`mc-head${editor !== null ? " mc-hidden" : ""}`}>
-        <span className="label">
-          已配置模型<span className="mono">({view.entries.length})</span>
-        </span>
-        <button type="button" className="mini-btn" disabled={locked} onClick={openNew}>
-          + 新建模型
-        </button>
-      </div>
-
-      <div className={`model-cards${editor !== null ? " mc-hidden" : ""}`}>
-        {view.entries.length === 0 ? (
-          <div className="mc-empty">还没有模型。点右上角「+ 新建模型」添加第一个配置。</div>
-        ) : (
-          view.entries.map((entry) => {
-            const isActive = entry.id === active?.id;
-            const meta = [
-              entry.model,
-              protocolLabel(entry.protocol),
-              entry.baseUrl || "未填接口",
-              entry.hasApiKey ? "密钥已配置" : "无密钥",
-            ].join(" · ");
-            return (
-              <div
-                key={entry.id}
-                className={`mc${isActive ? " on" : ""}`}
-                role="button"
-                tabIndex={0}
-                aria-pressed={isActive}
-                title={isActive ? "当前使用中的模型" : "点击选用此模型"}
-                onClick={() => void selectModel(entry.id)}
-                onKeyDown={(event) => {
-                  if (event.target !== event.currentTarget) {
-                    return;
-                  }
-                  if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault();
-                    void selectModel(entry.id);
-                  }
-                }}
-              >
-                <div className="mc-main">
-                  <span className="mc-dot" />
-                  <div className="mc-info">
-                    <div className="mc-name">
-                      {entry.name}
-                      {isActive && <span className="mc-active">使用中</span>}
+        <div className={`model-cards${editor !== null ? " mc-hidden" : ""}`}>
+          {view.entries.length === 0 ? (
+            <div className="mc-empty">
+              <strong>还没有配置 AI 模型</strong>
+              <span>点击右上角「+ 新建模型」添加自己的接口，支持 OpenAI、Anthropic 与本地 Ollama。</span>
+            </div>
+          ) : (
+            view.entries.map((entry) => {
+              const isActive = entry.id === active?.id;
+              const meta = [
+                entry.model,
+                protocolLabel(entry.protocol),
+                entry.baseUrl || "未填接口",
+                entry.hasApiKey ? "密钥已配置" : "无密钥",
+              ].join(" · ");
+              return (
+                <div
+                  key={entry.id}
+                  className={`mc${isActive ? " on" : ""}`}
+                  role="button"
+                  tabIndex={0}
+                  aria-pressed={isActive}
+                  title={isActive ? "当前使用中的模型" : "点击选用此模型"}
+                  onClick={() => void selectModel(entry.id)}
+                  onKeyDown={(event) => {
+                    if (event.target !== event.currentTarget) {
+                      return;
+                    }
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      void selectModel(entry.id);
+                    }
+                  }}
+                >
+                  <div className="mc-main">
+                    <span className="mc-dot" />
+                    <div className="mc-info">
+                      <div className="mc-name">
+                        <span>{entry.name}</span>
+                        {isActive && <span className="mc-active">使用中</span>}
+                      </div>
+                      <div className="mc-meta mono">{meta}</div>
                     </div>
-                    <div className="mc-meta mono">{meta}</div>
+                  </div>
+                  <div className="mc-ops">
+                    <button
+                      type="button"
+                      className="mini-btn"
+                      disabled={locked}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        openEdit(entry);
+                      }}
+                    >
+                      修改
+                    </button>
+                    <button
+                      type="button"
+                      className="mini-btn"
+                      disabled={locked}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void removeModel(entry.id);
+                      }}
+                    >
+                      删除
+                    </button>
                   </div>
                 </div>
-                <div className="mc-ops">
-                  <button
-                    type="button"
-                    className="mini-btn"
-                    disabled={locked}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      openEdit(entry);
-                    }}
-                  >
-                    修改
-                  </button>
-                  <button
-                    type="button"
-                    className="mini-btn"
-                    disabled={locked}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      void removeModel(entry.id);
-                    }}
-                  >
-                    删除
-                  </button>
-                </div>
-              </div>
-            );
-          })
+              );
+            })
+          )}
+        </div>
+
+        {editor !== null && (
+          <ModelForm
+            mode={editor.mode}
+            draft={editor.draft}
+            error={formError}
+            busy={busy}
+            onChange={(patch) => {
+              setEditor({ ...editor, draft: { ...editor.draft, ...patch } });
+              setFormError(null);
+            }}
+            onCancel={() => {
+              setEditor(null);
+              setFormError(null);
+            }}
+            onSave={() => void saveEditor()}
+          />
         )}
-      </div>
 
-      {editor !== null && (
-        <ModelForm
-          mode={editor.mode}
-          draft={editor.draft}
-          error={formError}
-          busy={busy}
-          onChange={(patch) => {
-            setEditor({ ...editor, draft: { ...editor.draft, ...patch } });
-            setFormError(null);
-          }}
-          onCancel={() => {
-            setEditor(null);
-            setFormError(null);
-          }}
-          onSave={() => void saveEditor()}
-        />
-      )}
-
-      <div className="row">
-        <div>
-          <div className="row-t">当前模型</div>
-          <div className="row-d">
-            {active === null
-              ? "未配置模型 · 仅本地 OCR，语义描述排队等待"
-              : `${active.model} · ${protocolLabel(active.protocol)} · 密钥${active.hasApiKey ? "已配置" : "未配置"}`}
+        <div className="settings-card">
+          <div className="row">
+            <div className="row-main">
+              <div className="row-t">模型连接测试</div>
+              <div className="row-d">
+                向当前选中的模型发送一次测试请求，检查接口地址、密钥和图片识别是否可用。
+              </div>
+              {text !== "" && (
+                <p
+                  className={`model-probe${probe !== null && !probe.ok ? " is-error" : ""}`}
+                  role="status"
+                >
+                  {text}
+                </p>
+              )}
+            </div>
+            <div className="row-r">
+              <button
+                type="button"
+                className="btn"
+                disabled={locked || probing || active === null}
+                onClick={() => void testConnection()}
+              >
+                {probing ? "测试中…" : "测试连接"}
+              </button>
+            </div>
           </div>
         </div>
-        <div className="row-r">
-          <button
-            type="button"
-            className="btn"
-            disabled={locked || probing || active === null}
-            onClick={() => void testConnection()}
-          >
-            {probing ? "测试中…" : "测试连接"}
-          </button>
-        </div>
-      </div>
-      {text !== "" && (
-        <p className={`model-probe${probe !== null && !probe.ok ? " is-error" : ""}`} role="status">
-          {text}
+      </section>
+
+      <section className="settings-section" aria-label="云端解析与隐私">
+        <h3 className="settings-section-title">云端解析与隐私</h3>
+        <p className="section-intro">
+          本地文字识别与搜索始终离线运行；仅在开启下方开关后，新内容才会发送给当前模型生成摘要与标签。
         </p>
-      )}
+        <div className="settings-card">
+          <div className="row">
+            <div className="row-main">
+              <div className="row-t">图片上传云端解析</div>
+              <div className="row-d">
+                开启后，新截图和图片会上传给当前模型生成摘要与标签；关闭时只做本地文字识别。
+              </div>
+            </div>
+            <div className="row-r">
+              <button
+                type="button"
+                className={`switch${cloudImageAi ? " on" : ""}`}
+                role="switch"
+                aria-checked={cloudImageAi}
+                aria-label="图片上传云端解析"
+                title={cloudImageAi ? "当前允许上传图片" : "当前禁止上传图片"}
+                disabled={settings.isPending || togglingCloudImage}
+                onClick={() => void toggleCloudImageAi()}
+              >
+                <i />
+              </button>
+            </div>
+          </div>
 
-      <div className="row">
-        <div>
-          <div className="row-t">图片上传云端解析</div>
-          <div className="row-d">
-            开启后，新添加的图片会把原图发送给当前模型生成摘要与自动标签；关闭时只做本地 OCR 与索引。
-            未配置模型时不会发起请求。
+          <div className="row">
+            <div className="row-main">
+              <div className="row-t">文本上传云端解析</div>
+              <div className="row-d">
+                开启后，新导入的文字片段会上传给当前模型提炼摘要与标签；关闭时仅保留本地原文。
+              </div>
+            </div>
+            <div className="row-r">
+              <button
+                type="button"
+                className={`switch${cloudTextAi ? " on" : ""}`}
+                role="switch"
+                aria-checked={cloudTextAi}
+                aria-label="文本上传云端解析"
+                title={cloudTextAi ? "当前允许上传文本" : "当前禁止上传文本"}
+                disabled={settings.isPending || togglingCloudText}
+                onClick={() => void toggleCloudTextAi()}
+              >
+                <i />
+              </button>
+            </div>
+          </div>
+
+          <div className="row">
+            <div className="row-main">
+              <div className="row-t">
+                本地模型模式
+                <span className="pill-soon">V1.0 推出</span>
+              </div>
+              <div className="row-d">完全离线运行摘要与标签生成，数据不出本机。</div>
+            </div>
+            <div className="row-r">
+              <button
+                type="button"
+                className="switch"
+                disabled
+                title="V1.0 提供"
+                aria-label="本地模型模式（V1.0 提供）"
+              >
+                <i />
+              </button>
+            </div>
           </div>
         </div>
-        <div className="row-r">
-          <button
-            type="button"
-            className={`switch${cloudImageAi ? " on" : ""}`}
-            role="switch"
-            aria-checked={cloudImageAi}
-            aria-label="图片上传云端解析"
-            title={cloudImageAi ? "当前允许上传图片" : "当前禁止上传图片"}
-            disabled={settings.isPending || togglingCloudImage}
-            onClick={() => void toggleCloudImageAi()}
-          >
-            <i />
-          </button>
-        </div>
-      </div>
-
-      <div className="row">
-        <div>
-          <div className="row-t">文本上传云端解析</div>
-          <div className="row-d">
-            开启后，新添加的文本/片段会把原文发送给当前模型生成摘要与自动标签；关闭时只在本地解析，摘要保留原文摘录。
-            未配置模型时不会发起请求。
-          </div>
-        </div>
-        <div className="row-r">
-          <button
-            type="button"
-            className={`switch${cloudTextAi ? " on" : ""}`}
-            role="switch"
-            aria-checked={cloudTextAi}
-            aria-label="文本上传云端解析"
-            title={cloudTextAi ? "当前允许上传文本" : "当前禁止上传文本"}
-            disabled={settings.isPending || togglingCloudText}
-            onClick={() => void toggleCloudTextAi()}
-          >
-            <i />
-          </button>
-        </div>
-      </div>
-
-      <div className="row">
-        <div>
-          <div className="row-t">本地模型模式</div>
-          <div className="row-d">完全离线运行，质量下降但数据不出本机。V1.0 提供。</div>
-        </div>
-        <div className="row-r">
-          <button
-            type="button"
-            className="switch"
-            disabled
-            title="V1.0 提供"
-            aria-label="本地模型模式（V1.0 提供）"
-          >
-            <i />
-          </button>
-        </div>
-      </div>
+      </section>
 
       {retryFailedCount !== null && (
         <ConfirmDialog
